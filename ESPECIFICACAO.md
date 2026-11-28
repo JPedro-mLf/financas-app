@@ -1755,3 +1755,145 @@ Migration `20261128000008_descontos_e_salario_liquido`; teste
   o saldo passa a ficar negativo e o cheque especial cobra juros (dez/2026 a
   jun/2027). Privilégios conferidos depois (anon sem escrita nem leitura de
   views; ninguém com TRUNCATE).
+
+### 14.24 Aprendizado com a revisão: séries, faturas parceladas e encargos (28/11/2026) [decidido]
+
+Migration `20261128000009`, teste `08_aprendizado_parcelas.sql`. Aplicada no v2.
+
+- **Série de parcelas:** com uma parcela vinculada (pelo usuário ou pelo motor),
+  as demais da mesma série vão sozinhas para o mesmo parcelamento. A série é
+  definida por: mesmo cartão, mesma descrição sem o "n/m", mesmo total, valor
+  até 3% e mesma compra. A tolerância da compra é ±5 dias com a data original
+  dos dois lados e ±40 com a data da cobrança.
+- **Tolerância da parcela:** um parcelamento cadastrado aceita até 2% de
+  diferença no valor quando o total e a compra batem e há um só candidato.
+  Parcela de fatura cai alguns centavos por mês.
+- **"Parcelamento de Fatura" sem "n/m":** casa pelo valor dentro do período do
+  parcelamento, uma cobrança por mês.
+- **Pares que se anulam no cartão (Nubank):** "Crédito de atraso" com "Saldo em
+  atraso" (o saldo atrasado vai para a fatura seguinte) e "Encerramento de
+  dívida" com "Juros de dívida encerrada". Com mesmo valor, sentidos opostos e
+  mesmo dia (±1), os dois viram par neutro (`interna`).
+- **Encargos evidentes:** juros, multa, IOF, rotativo, tarifa, anuidade e
+  encargos sem outro candidato são confirmados como despesa na categoria "Juros
+  e tarifas", criada se não existir. Pix e transferências nunca entram nessa
+  regra, e Desfazer funciona normalmente.
+- **Dados do v2:** os parcelamentos de fatura com série no banco (PicPay #04 a
+  #09, Nubank #03, #04 e #06) passaram de `pix` para `credito`, com a data de
+  início vinda do banco. Resultado: a fila caiu de 1.158 para 815. Um parcelamento de fatura do Nubank
+  com o número de parcelas errado foi corrigido em 14.25.
+
+### 14.25 Crédito do saldo financiado de fatura parcelada (28/11/2026) [decidido]
+
+Migration `20261128000010`, teste `09_credito_fatura_parcelada.sql`. Aplicada no v2.
+
+Quando a fatura é parcelada, o cartão credita o saldo financiado ("CREDITO
+SALDO FATURA PARC" no PicPay, "Crédito de parcelamento" no Nubank) e cobra as
+parcelas nas faturas seguintes. As compras daquela fatura já contaram cheias, e
+as parcelas também contam. Por isso o crédito tem de contar como receita; sem
+ele, o valor financiado contaria duas vezes. Antes, o PicPay caía na
+liquidação (neutra) porque vinha como PAGAMENTO_FATURA. O "PGTO ENTRADA
+PARCELAMENTO" continua como liquidação, porque é dinheiro que de fato saiu.
+
+O passo 0c do motor confirma esse crédito como receita. A categoria é a última
+que o usuário escolheu para esse tipo de crédito; se não houver nenhuma, o
+motor cria "Fatura parcelada (credito)".
+
+No v2, um parcelamento de fatura do Nubank foi corrigido (número de parcelas e
+data de início), no crédito, conforme o banco. A fila ficou em 810.
+
+### 14.26 Resumo lento: gastos por categoria (28/11/2026) [corrigido]
+
+Migration `20261128000011`. O join de `v_gastos_por_categoria` com
+`categorias` virou um Nested Loop que recalculava `v_fluxo` inteira uma vez
+para cada categoria: 31 vezes, de 8 a 86 s no v2. O app desiste em 8 s, e o
+Resumo mostrava "Erro ao carregar o resumo". Como `v_fluxo` já traz
+`categoria_nome`, a view agora agrupa direto, sem join. O resultado foi
+conferido no v2: 367 linhas iguais e nenhuma diferença. O tempo caiu para 2,9 s.
+
+### 14.27 Parcelamento pago pela conta (28/11/2026) [decidido]
+
+Migration `20261128000012`, teste `10_parcelamento_pela_conta.sql`. Aplicada no v2.
+
+Financiamento, empréstimo e carnê vêm como débito, boleto ou Pix na conta, sem
+o "n/m" de cartão, e o motor não tinha regra para eles. O passo 2d casa uma
+despesa na conta com um parcelamento que não é de cartão quando:
+- o valor difere no máximo R$ 0,05;
+- a cobrança cai dentro do período do parcelamento;
+- há uma só cobrança por mês.
+
+O casamento automático exige um único candidato. Se a cobrança for Pix ou
+transferência, ela só vira sugestão, a menos que a mesma descrição já tenha
+sido vinculada àquele parcelamento antes. No v2 casaram 10 cobranças de 3
+parcelamentos (financiamento, entrada e empréstimo).
+A fila ficou em 796.
+
+### 14.28 Pix no crédito via carteira PicPay (28/11/2026) [decidido]
+
+Migration `20261128000013`, teste `11_pix_no_credito.sql`. Aplicada no v2.
+
+Um Pix pago com cartão de crédito deixa até 4 lançamentos:
+1. a cobrança no cartão (com o nome do titular, ex. "Picpay*<Nome>"), no valor do
+   Pix mais cerca de 6% de taxa: é **o gasto**;
+2. "Recarga em carteira via Cartão de Crédito" (+X) na carteira PicPay;
+3. "Retirada de saldo por lastro" (−X) na carteira PicPay;
+4. "PIX ENVIADO fulano COM CARTAO" (−X) na carteira PicPay, a partir de abr/2026.
+
+O 4 contava como Pix a terceiro, e o 1 contava como compra no cartão: o mesmo
+gasto entrava duas vezes. Opção escolhida, par neutro:
+- o 2 e o 3 viram par neutro (grupo 3 de `grupo_par_neutro`), em qualquer tipo
+  de conta, desde que na mesma conta;
+- o 4 vira liquidação;
+- só o 1 conta.
+
+As 4 confirmações manuais desse tipo foram convertidas. No v2: 38 pares e 9 Pix
+com cartão; a fila ficou em 715.
+
+### 14.29 Sincronização duas vezes por dia (28/11/2026) [decidido]
+
+O `sync.yml` roda às 08:30 e às 21:30 (Brasília). O Meu Pluggy atualiza cada
+banco sozinho a cada 24 h, em horários próprios, e o app não consegue forçar
+isso: o item que o app recebe pelo conector MeuPluggy não aceita atualização
+manual. Em 28/11, Nubank e Inter atualizaram de madrugada, e PicPay, Bradesco e
+Santander à tarde. A leitura da noite pega no mesmo dia o que atualizou à
+tarde. Tudo segue gratuito: leitura pela API (limite de 360 por minuto),
+Actions em repositório público e invocações da Edge Function, muito abaixo
+da cota.
+
+### 14.30 Pedido dividido em séries e Pix no crédito já lançado (28/11/2026) [decidido]
+
+Migration `20261128000014`, teste `12_parcelas_divididas_pix_lancado.sql`. Aplicada no v2.
+
+- **Pedido dividido:** algumas lojas, como o Mercado Livre, lançam um pedido
+  como várias séries de parcelas no mesmo cartão (ex.: 14,00 + 6,05 em 12x), e o
+  usuário cadastra o pedido inteiro (20,00 em 12x). O passo 2e soma o grupo:
+  mesma conta, descrição, número, total e compra (±5 dias), com 2 ou mais
+  linhas. Se a soma bater com a parcela de um único parcelamento (até 2%), o
+  grupo casa com ele. A série aprendida (2a) não se bloqueia mais por causa de
+  outra série de valor diferente do mesmo pedido.
+- **Data de compra do Nubank:** da 2ª parcela em diante, o Nubank manda a data
+  da própria parcela no lugar da data da compra. A função
+  `compra_original_confiavel` detecta isso, e `compra_da_parcela` passa a
+  recuar (n − 1) meses nesse caso.
+- **Pix no crédito já lançado:** um avulso de mesmo valor do Pix (±2 dias)
+  passa para a cobrança do cartão, que é o gasto real. Vale para avulsos livres
+  e para os presos a um movimento de carteira. O avulso recebe o valor do
+  cartão (Pix + taxa) e meio crédito, e o Desfazer restaura o original
+  (`vinculo_anterior`).
+
+No v2: as 24 parcelas de um pedido dividido casaram, 2 avulsos antigos passaram para a cobrança do cartão, e a fila ficou em 677.
+
+### 14.31 Ajustar sem desfazer e vincular a qualquer lançamento do mês (28/11/2026) [decidido]
+
+Migration `20261128000015`, teste `13_ajustar_e_vincular_livre.sql`. Aplicada no v2.
+
+- **Ajustar em Revisadas:** na transação confirmada ou ligada a um lançamento,
+  a categoria troca na hora, sem Desfazer (`ajustar_lancamento_revisado`). A
+  regra de categoria aprende com o ajuste. Recorrente e parcelamento ficam de
+  fora, porque a categoria deles vale para a série inteira (ajuste no
+  cadastro).
+- **"Vincular a outro lançamento do mês...":** aparece em Para revisar e nas
+  Parceladas sem cadastro. O botão lista, pelo valor mais próximo, os avulsos
+  livres, os recorrentes ainda sem banco e as parcelas do ciclo da transação,
+  todos do mesmo sentido (`opcoes_de_vinculo`, com segurança de chamador e
+  RLS). O vínculo continua sendo feito por `vincular_transacao`.

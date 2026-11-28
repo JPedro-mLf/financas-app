@@ -45,6 +45,8 @@ type ItemRevisado = {
   removida_em: string | null;
   banco: string | null;
   vinculado_a: string | null;
+  categoria_id: string | null;
+  categoria_nome: string | null;
 };
 
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa' };
@@ -121,7 +123,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, filtro: Filtro): Pr
     filtro === 'revisadas'
       ? supabase
           .from('v_revisadas')
-          .select('id, data, valor, sentido, descricao, estado, vinculo_tipo, vinculo_automatico, removida_em, banco, vinculado_a')
+          .select('id, data, valor, sentido, descricao, estado, vinculo_tipo, vinculo_automatico, removida_em, banco, vinculado_a, categoria_id, categoria_nome')
           .eq('ciclo', ciclo)
           .order('data')
       : Promise.resolve({ data: [], error: null }),
@@ -196,7 +198,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, filtro: Filtro): Pr
     }
     ${
       filtro === 'revisadas'
-        ? renderRevisadas((revisadasRes.data ?? []) as ItemRevisado[])
+        ? renderRevisadas((revisadasRes.data ?? []) as ItemRevisado[], categorias)
         : filtro === 'parceladas'
         ? renderParceladas(parceladas)
         : itens.length === 0
@@ -287,6 +289,7 @@ function renderItem(i: ItemRevisar, categorias: Categoria[]): string {
         <button type="button" class="btn-confirmar">Confirmar</button>
         <button type="button" class="btn-secundario btn-ignorar">Ignorar</button>
       </div>
+      ${BOTAO_OUTRO_LANCAMENTO}
       <p class="msg msg-linha" hidden></p>
       <script type="application/json" class="dados-candidatos">${JSON.stringify(i.candidatos).replace(/</g, '\\u003c')}</script>
     </li>`;
@@ -341,6 +344,7 @@ function renderParceladas(itens: ItemParcelado[]): string {
                   <div class="linha-controles">
                     <button type="button" class="btn-secundario btn-ignorar">Ignorar</button>
                   </div>
+                  ${BOTAO_OUTRO_LANCAMENTO}
                   <script type="application/json" class="dados-candidatos">${JSON.stringify(i.candidatos).replace(/</g, '\\u003c')}</script>`
                 : i.situacao === 'ignorada'
                   ? `<div class="linha-controles"><button type="button" class="btn-secundario btn-desfazer">Desfazer</button></div>`
@@ -352,7 +356,26 @@ function renderParceladas(itens: ItemParcelado[]): string {
     </ul>`;
 }
 
-function renderRevisadas(itens: ItemRevisado[]): string {
+// Vincular a qualquer lancamento do mes (ESPECIFICACAO.md 14.31): a lista vem
+// de opcoes_de_vinculo so quando o usuario pede.
+const BOTAO_OUTRO_LANCAMENTO = `
+  <button type="button" class="btn-link btn-outro-lancamento">Vincular a outro lancamento do mes...</button>
+  <div class="candidatos opcoes-livres" hidden></div>`;
+
+// Ajustar sem desfazer: so quando a transacao esta ligada a um lancamento
+// (a categoria de recorrente/parcelamento vale para a serie inteira).
+function renderAjuste(i: ItemRevisado, categorias: Categoria[]): string {
+  if (i.vinculo_tipo !== 'avulso' || i.estado === 'ignorada') return '';
+  const opcoes = categorias
+    .filter((c) => c.tipo === i.sentido)
+    .map((c) => `<option value="${c.id}" ${c.id === i.categoria_id ? 'selected' : ''}>${escapar(c.nome)}</option>`)
+    .join('');
+  return `
+    <select class="categoria-ajuste" aria-label="Categoria">${opcoes}</select>
+    <button type="button" class="btn-ajustar">Salvar categoria</button>`;
+}
+
+function renderRevisadas(itens: ItemRevisado[], categorias: Categoria[]): string {
   if (itens.length === 0) return '<p class="msg">Nada revisado neste ciclo.</p>';
   return `
     <ul class="lista-ciclo lista-revisar">
@@ -366,10 +389,11 @@ function renderRevisadas(itens: ItemRevisado[]): string {
               <span>${escapar(i.descricao)}</span>
               <span class="valor-${i.sentido}">${sinal(i.sentido)} ${formatBRL(i.valor)}</span>
             </div>
-            <p class="linha-meta">${escapar([formatData(i.data), i.banco, como].filter(Boolean).join(' · '))}${
+            <p class="linha-meta">${escapar([formatData(i.data), i.banco, como, i.categoria_nome].filter(Boolean).join(' · '))}${
               i.removida_em ? ' <span class="selo selo-sugestao">o banco removeu esta transacao</span>' : ''
             }</p>
             <div class="linha-controles">
+              ${renderAjuste(i, categorias)}
               <button type="button" class="btn-secundario btn-desfazer">Desfazer</button>
             </div>
             <p class="msg msg-linha" hidden></p>
@@ -416,18 +440,53 @@ function wireItens(page: HTMLElement, recarregar: () => Promise<void>): void {
     li.querySelector<HTMLButtonElement>('.btn-desfazer')?.addEventListener('click', (e) =>
       void acao(e.currentTarget as HTMLButtonElement, () => supabase.rpc('desfazer_transacao', { p_id: id })));
 
+    li.querySelector<HTMLButtonElement>('.btn-ajustar')?.addEventListener('click', (e) => {
+      const categoria = li.querySelector<HTMLSelectElement>('.categoria-ajuste')!.value;
+      void acao(e.currentTarget as HTMLButtonElement, () =>
+        supabase.rpc('ajustar_lancamento_revisado', { p_id: id, p_categoria: categoria }));
+    });
+
+    const vincular = (b: HTMLButtonElement, c: Candidato) =>
+      void acao(b, () =>
+        supabase.rpc('vincular_transacao', {
+          p_id: id,
+          p_tipo: c.tipo,
+          p_alvo: c.id ?? null,
+          p_ciclo: c.ciclo ?? null,
+        }));
+
     const candidatos = JSON.parse(li.querySelector('.dados-candidatos')?.textContent ?? '[]') as Candidato[];
     li.querySelectorAll<HTMLButtonElement>('.btn-vincular').forEach((b) =>
-      b.addEventListener('click', () => {
-        const c = candidatos[Number(b.dataset.n)];
-        void acao(b, () =>
-          supabase.rpc('vincular_transacao', {
-            p_id: id,
-            p_tipo: c.tipo,
-            p_alvo: c.id ?? null,
-            p_ciclo: c.ciclo ?? null,
-          }));
-      }),
+      b.addEventListener('click', () => vincular(b, candidatos[Number(b.dataset.n)])),
     );
+
+    li.querySelector<HTMLButtonElement>('.btn-outro-lancamento')?.addEventListener('click', async (e) => {
+      const botao = e.currentTarget as HTMLButtonElement;
+      const caixa = li.querySelector<HTMLDivElement>('.opcoes-livres')!;
+      if (!caixa.hidden) {
+        caixa.hidden = true;
+        return;
+      }
+      botao.disabled = true;
+      const { data, error } = await supabase.rpc('opcoes_de_vinculo', { p_id: id });
+      botao.disabled = false;
+      caixa.hidden = false;
+      if (error) {
+        caixa.innerHTML = `<p class="msg erro">Erro: ${escapar(error.message)}</p>`;
+        return;
+      }
+      const opcoes = (data ?? []) as Candidato[];
+      caixa.innerHTML = opcoes.length === 0
+        ? '<p class="msg">Nenhum lancamento livre neste mes. Cadastre-o e volte aqui, ou confirme com uma categoria.</p>'
+        : `<p class="msg">Lancamentos do mes ainda sem banco, pelo valor mais proximo:</p>
+           ${opcoes.map((c, n) => `
+             <div class="candidato">
+               <span>${escapar(rotuloCandidato(c))}</span>
+               <button type="button" class="btn-secundario btn-vincular-livre" data-n="${n}">Vincular</button>
+             </div>`).join('')}`;
+      caixa.querySelectorAll<HTMLButtonElement>('.btn-vincular-livre').forEach((b) =>
+        b.addEventListener('click', () => vincular(b, opcoes[Number(b.dataset.n)])),
+      );
+    });
   });
 }

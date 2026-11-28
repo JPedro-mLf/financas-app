@@ -1,0 +1,435 @@
+-- Pix no credito via carteira PicPay (ESPECIFICACAO.md 14.28). Cada operacao
+-- deixa ate 4 lancamentos:
+--   1. cartao: "<NOME DO TITULAR>" / "Picpay*<Nome do titular>" = Pix + taxa -> o GASTO
+--   2. carteira: "Recarga em carteira via Cartao de Credito" (+X)
+--   3. carteira: "Retirada de saldo por lastro" (-X)
+--   4. carteira: "PIX ENVIADO <fulano> COM CARTAO" (-X), desde abr/2026
+-- Hoje o 4 contava como Pix a terceiro E o 1 como compra: contagem dupla.
+-- Agora: 2 + 3 viram par neutro (grupo 3 de grupo_par_neutro, em qualquer
+-- tipo de conta) e o 4 vira liquidacao (pago pelo cartao; o 1 e que conta).
+
+create or replace function grupo_par_neutro(desc_normalizada text)
+returns int language sql immutable as $$
+  select case
+    when desc_normalizada in ('credito de atraso', 'saldo em atraso') then 1
+    when desc_normalizada in ('encerramento de divida', 'juros de divida encerrada') then 2
+    when desc_normalizada in ('recarga em carteira via cartao de credito', 'retirada de saldo por lastro') then 3
+  end;
+$$;
+
+-- Pix enviado com o saldo vindo do cartao: o gasto e a cobranca do cartao.
+create or replace function eh_pix_com_cartao(t transacoes_bancarias)
+returns boolean language sql stable
+set search_path = public, extensions as $$
+  select coalesce(t.tipo_conta = 'BANK' and t.sentido = 'despesa'
+    and normalizar_descricao(t.descricao) ~ '^pix enviado .* com cartao$', false);
+$$;
+
+create or replace function casar_transacoes_bancarias(uid uuid default null)
+returns int language plpgsql security definer
+set search_path = public, extensions as $$
+declare
+  u uuid := usuario_efetivo(uid);
+  t transacoes_bancarias;
+  par uuid;
+  ciclo_sal date;
+  cand jsonb;
+  n int;
+  auto_ok boolean;
+  ref_compra date;
+  ciclo_t date;
+  meio_t meio_pagamento;
+  desc_t text;
+  p_alvo record;
+  r_alvo record;
+  a_alvo record;
+  casadas int := 0;
+  alvos uuid[];
+  compra_t date;
+  cat_enc uuid;
+begin
+  for t in
+    select * from transacoes_bancarias
+    where user_id = u and estado = 'para_revisar'
+    order by data, id
+  loop
+    if (select estado from transacoes_bancarias where id = t.id) <> 'para_revisar' then
+      continue;
+    end if;
+    cand := '[]'::jsonb;
+    auto_ok := not t.bloquear_auto;
+    meio_t := coalesce(t.meio_inferido, case when t.tipo_conta = 'CREDIT' then 'credito' else 'debito' end::meio_pagamento);
+    ciclo_t := ciclo_caixa(t.data, meio_t, u);
+    ref_compra := coalesce(t.data_compra_original, t.data);
+    desc_t := normalizar_descricao(t.descricao);
+
+    -- 0. Transferencia interna: o outro lado esta numa conta conectada.
+    if eh_transferencia(t) and t.transferencia_propria = true and auto_ok then
+      select q.id into par
+      from transacoes_bancarias q
+      where q.user_id = u and q.estado = 'para_revisar' and not q.bloquear_auto
+        and q.id <> t.id and q.conta_pluggy_id <> t.conta_pluggy_id
+        and eh_transferencia(q) and q.transferencia_propria = true
+        and q.sentido <> t.sentido and q.valor = t.valor and abs(q.data - t.data) <= 1
+      order by abs(q.data - t.data), q.data, q.id
+      limit 1;
+      if par is not null then
+        perform _vincular(t.id, u, 'interna', par, true, null);
+        perform _vincular(par, u, 'interna', t.id, true, null);
+        casadas := casadas + 2;
+        continue;
+      end if;
+    end if;
+
+    -- 0b. Lancamentos que se anulam no proprio cartao (Nubank), de mesmo valor,
+    -- sentidos opostos, mesmo dia (+-1): "Credito de atraso" x "Saldo em
+    -- atraso" (saldo atrasado indo para a fatura seguinte) e "Encerramento de
+    -- divida" x "Juros de divida encerrada" (juros cobrados e estornados).
+    -- (14.28: vale em qualquer tipo de conta; o par exige a mesma conta.)
+    if grupo_par_neutro(desc_t) is not null and auto_ok then
+      select q.id into par
+      from transacoes_bancarias q
+      where q.user_id = u and q.estado = 'para_revisar' and not q.bloquear_auto
+        and q.id <> t.id and q.conta_pluggy_id = t.conta_pluggy_id
+        and grupo_par_neutro(normalizar_descricao(q.descricao)) = grupo_par_neutro(desc_t)
+        and q.sentido <> t.sentido and q.valor = t.valor and abs(q.data - t.data) <= 1
+      order by abs(q.data - t.data), q.id
+      limit 1;
+      if par is not null then
+        perform _vincular(t.id, u, 'interna', par, true, null);
+        perform _vincular(par, u, 'interna', t.id, true, null);
+        casadas := casadas + 2;
+        continue;
+      end if;
+    end if;
+
+    -- 0d. Pix enviado com cartao (14.28): o gasto e a cobranca do cartao.
+    if eh_pix_com_cartao(t) and auto_ok then
+      perform _vincular(t.id, u, 'liquidacao', null, true, null);
+      casadas := casadas + 1;
+      continue;
+    end if;
+
+    -- 0c. Credito do saldo financiado de fatura parcelada: receita (14.25).
+    if eh_credito_fatura_parcelada(t) and auto_ok then
+      cat_enc := _categoria_credito_fatura(u);
+      insert into avulsos (user_id, data, descricao, tipo, categoria_id, meio_pagamento, valor, transacao_banco_id)
+      values (u, t.data, t.descricao, 'receita', cat_enc, meio_t, t.valor, t.id)
+      returning id into par;
+      update transacoes_bancarias
+         set estado = 'confirmada', vinculo_tipo = 'avulso', vinculo_id = par,
+             vinculo_automatico = true, candidatos = '[]'::jsonb, atualizada_em = now()
+       where id = t.id and user_id = u;
+      casadas := casadas + 1;
+      continue;
+    end if;
+
+    -- 1. Liquidacao de fatura.
+    if t.tipo_conta = 'CREDIT' and t.tipo_operacao = 'PAGAMENTO_FATURA' then
+      if auto_ok then
+        perform _vincular(t.id, u, 'liquidacao', null, true, null);
+        casadas := casadas + 1;
+        continue;
+      end if;
+      cand := cand || jsonb_build_array(jsonb_build_object('tipo', 'liquidacao'));
+    elsif t.tipo_conta = 'BANK' and t.sentido = 'despesa' and exists (
+      select 1 from transacoes_bancarias c
+      where c.user_id = u and c.tipo_conta = 'CREDIT' and c.tipo_operacao = 'PAGAMENTO_FATURA'
+        and c.valor = t.valor and abs(c.data - t.data) <= 3
+    ) then
+      if auto_ok then
+        perform _vincular(t.id, u, 'liquidacao', null, true, null);
+        casadas := casadas + 1;
+        continue;
+      end if;
+      cand := cand || jsonb_build_array(jsonb_build_object('tipo', 'liquidacao'));
+    end if;
+
+    -- 2. Parcelada: so parcelamento cadastrado.
+    if eh_parcelada(t) then
+      compra_t := compra_da_parcela(t);
+
+      -- 2a. Serie ja vinculada (por voce ou pelo motor): mesma conta, mesma
+      -- descricao sem o "n/m", mesmo total, mesma compra. Com data original
+      -- dos dois lados, +-5 dias; so com a data da cobranca (que anda alguns
+      -- dias por fatura), +-40.
+      select array_agg(distinct o.vinculo_id) into alvos
+      from transacoes_bancarias o
+      where o.user_id = u and o.estado = 'vinculada' and o.vinculo_tipo = 'parcelamento'
+        and o.id <> t.id and o.conta_pluggy_id = t.conta_pluggy_id
+        and o.parcela_total = t.parcela_total
+        and normalizar_descricao(o.descricao) = desc_t
+        and abs(o.valor - t.valor) <= greatest(t.valor * 0.03, 0.10)
+        and abs(compra_da_parcela(o) - compra_t)
+              <= case when o.data_compra_original is not null and t.data_compra_original is not null
+                      then 5 else 40 end
+        and not exists (
+          select 1 from transacoes_bancarias x
+          where x.user_id = u and x.vinculo_tipo = 'parcelamento' and x.vinculo_id = o.vinculo_id
+            and x.parcela_numero is not distinct from t.parcela_numero and x.id <> t.id);
+      if coalesce(array_length(alvos, 1), 0) = 1 and auto_ok then
+        perform _vincular(t.id, u, 'parcelamento', alvos[1], true, null);
+        casadas := casadas + 1;
+        continue;
+      end if;
+
+      -- 2b. Parcelamento cadastrado: total e compra batem, valor ate 2%.
+      select count(*) into n
+      from parcelamentos p
+      where p.user_id = u and p.meio_pagamento = 'credito'
+        and abs(p.valor_parcela - t.valor) <= greatest(t.valor * 0.02, 0.05)
+        and p.num_parcelas = t.parcela_total
+        and abs(p.data_compra - compra_t) <= 5
+        and not exists (
+          select 1 from transacoes_bancarias o
+          where o.user_id = u and o.vinculo_tipo = 'parcelamento' and o.vinculo_id = p.id
+            and o.parcela_numero is not distinct from t.parcela_numero and o.id <> t.id);
+      if n = 1 and auto_ok then
+        select p.* into p_alvo
+        from parcelamentos p
+        where p.user_id = u and p.meio_pagamento = 'credito'
+          and abs(p.valor_parcela - t.valor) <= greatest(t.valor * 0.02, 0.05)
+          and p.num_parcelas = t.parcela_total
+          and abs(p.data_compra - compra_t) <= 5
+          and not exists (
+            select 1 from transacoes_bancarias o
+            where o.user_id = u and o.vinculo_tipo = 'parcelamento' and o.vinculo_id = p.id
+              and o.parcela_numero is not distinct from t.parcela_numero and o.id <> t.id);
+        perform _vincular(t.id, u, 'parcelamento', p_alvo.id, true, null);
+        casadas := casadas + 1;
+        continue;
+      end if;
+      cand := cand || (
+        select coalesce(jsonb_agg(jsonb_build_object('tipo', 'parcelamento', 'id', p.id,
+                 'descricao', p.descricao, 'valor', p.valor_parcela)), '[]'::jsonb)
+        from parcelamentos p
+        where p.user_id = u and p.meio_pagamento = 'credito'
+          and abs(p.valor_parcela - t.valor) <= t.valor * 0.05
+          and p.num_parcelas = coalesce(t.parcela_total, p.num_parcelas));
+      update transacoes_bancarias set candidatos = cand, atualizada_em = now()
+       where id = t.id and user_id = u;
+      continue;
+    end if;
+
+    -- 2c. "Parcelamento de Fatura" sem "n/m" (Nubank): valor ate 2% de um
+    -- parcelamento no cartao, cobranca dentro do periodo dele, uma por mes.
+    if t.tipo_conta = 'CREDIT' and t.sentido = 'despesa' and t.parcela_total is null
+       and desc_t like 'parcelamento de fatura%' then
+      select array_agg(p.id) into alvos
+      from parcelamentos p
+      where p.user_id = u and p.meio_pagamento = 'credito'
+        and abs(p.valor_parcela - t.valor) <= greatest(t.valor * 0.02, 0.05)
+        and t.data between p.data_compra - 10
+                       and (p.data_compra + p.num_parcelas * interval '1 month')::date + 10
+        and not exists (
+          select 1 from transacoes_bancarias o
+          where o.user_id = u and o.vinculo_tipo = 'parcelamento' and o.vinculo_id = p.id
+            and o.id <> t.id and abs(o.data - t.data) < 20)
+        and (select count(*) from transacoes_bancarias o
+             where o.user_id = u and o.vinculo_tipo = 'parcelamento' and o.vinculo_id = p.id
+               and o.id <> t.id) < p.num_parcelas;
+      if coalesce(array_length(alvos, 1), 0) = 1 and auto_ok then
+        perform _vincular(t.id, u, 'parcelamento', alvos[1], true, null);
+        casadas := casadas + 1;
+        continue;
+      end if;
+      cand := cand || (
+        select coalesce(jsonb_agg(jsonb_build_object('tipo', 'parcelamento', 'id', p.id,
+                 'descricao', p.descricao, 'valor', p.valor_parcela)), '[]'::jsonb)
+        from parcelamentos p where p.id = any(coalesce(alvos, '{}')));
+    end if;
+
+    -- 2b. Salario de folha (14.23): o banco traz o LIQUIDO. Casa com o
+    -- recorrente de salario pelo liquido esperado (ate 10%) ou pelo nome no
+    -- banco ja aprendido; o ciclo e o de data + 5 dias (o salario cai alguns
+    -- dias antes do dia de recebimento do app). O bruto do mes e recalculado
+    -- em _pagar_execucao.
+    if t.tipo_conta = 'BANK' and t.sentido = 'receita' and t.transferencia_propria is not true then
+      ciclo_sal := ciclo((t.data + 5)::date);
+      select count(*) into n
+      from recorrentes r
+      left join execucoes e on e.user_id = u and e.recorrente_id = r.id and e.ciclo = ciclo_sal
+      where r.user_id = u and r.ativo and not r.estimado and r.tipo = 'receita' and r.meio_pagamento = 'folha'
+        and ciclo_caixa(r.data_inicio, r.meio_pagamento, u) <= ciclo_sal
+        and (r.data_fim is null or ciclo_sal <= ciclo_caixa(r.data_fim, r.meio_pagamento, u))
+        and (abs(t.valor - liquido_esperado(u, r.valor_previsto, ciclo_sal))
+               <= liquido_esperado(u, r.valor_previsto, ciclo_sal) * 0.10
+             or r.nome_banco = desc_t)
+        and not exists (select 1 from transacoes_bancarias o
+                        where o.user_id = u and o.vinculo_tipo = 'execucao' and o.vinculo_id = e.id);
+      if n = 1 and auto_ok and (t.tipo_operacao = 'FOLHA_PAGAMENTO' or exists (
+            select 1 from recorrentes r where r.user_id = u and r.meio_pagamento = 'folha'
+              and r.tipo = 'receita' and r.nome_banco = desc_t)) then
+        select r.* into r_alvo
+        from recorrentes r
+        left join execucoes e on e.user_id = u and e.recorrente_id = r.id and e.ciclo = ciclo_sal
+        where r.user_id = u and r.ativo and not r.estimado and r.tipo = 'receita' and r.meio_pagamento = 'folha'
+          and ciclo_caixa(r.data_inicio, r.meio_pagamento, u) <= ciclo_sal
+          and (r.data_fim is null or ciclo_sal <= ciclo_caixa(r.data_fim, r.meio_pagamento, u))
+          and (abs(t.valor - liquido_esperado(u, r.valor_previsto, ciclo_sal))
+                 <= liquido_esperado(u, r.valor_previsto, ciclo_sal) * 0.10
+               or r.nome_banco = desc_t)
+          and not exists (select 1 from transacoes_bancarias o
+                          where o.user_id = u and o.vinculo_tipo = 'execucao' and o.vinculo_id = e.id);
+        perform _pagar_execucao(t.id, u, r_alvo.id, ciclo_sal, t.valor, t.data, true);
+        casadas := casadas + 1;
+        continue;
+      end if;
+      -- Hora extra grande, 13o etc.: vira sugestao (ate 40% de diferenca).
+      cand := cand || (
+        select coalesce(jsonb_agg(jsonb_build_object('tipo', 'recorrente', 'id', r.id, 'ciclo', ciclo_sal,
+                 'descricao', r.descricao || ' (liquido esperado ' ||
+                   to_char(liquido_esperado(u, r.valor_previsto, ciclo_sal), 'FM999G990D00') || ')',
+                 'valor', r.valor_previsto)), '[]'::jsonb)
+        from recorrentes r
+        left join execucoes e on e.user_id = u and e.recorrente_id = r.id and e.ciclo = ciclo_sal
+        where r.user_id = u and r.ativo and not r.estimado and r.tipo = 'receita' and r.meio_pagamento = 'folha'
+          and ciclo_caixa(r.data_inicio, r.meio_pagamento, u) <= ciclo_sal
+          and (r.data_fim is null or ciclo_sal <= ciclo_caixa(r.data_fim, r.meio_pagamento, u))
+          and abs(t.valor - liquido_esperado(u, r.valor_previsto, ciclo_sal))
+                <= liquido_esperado(u, r.valor_previsto, ciclo_sal) * 0.40
+          and not exists (select 1 from transacoes_bancarias o
+                          where o.user_id = u and o.vinculo_tipo = 'execucao' and o.vinculo_id = e.id));
+    end if;
+
+    -- 2d. Parcelamento pago pela conta (financiamento, emprestimo, carne).
+    if t.tipo_conta = 'BANK' and t.sentido = 'despesa' and t.transferencia_propria is not true then
+      select array_agg(p.id) into alvos
+      from parcelamentos p
+      where p.user_id = u and p.meio_pagamento <> 'credito'
+        and abs(p.valor_parcela - t.valor) <= 0.05
+        and t.data between p.data_compra - 10
+                       and (p.data_compra + p.num_parcelas * interval '1 month')::date + 15
+        and not exists (
+          select 1 from transacoes_bancarias o
+          where o.user_id = u and o.vinculo_tipo = 'parcelamento' and o.vinculo_id = p.id
+            and o.id <> t.id and abs(o.data - t.data) < 20)
+        and (select count(*) from transacoes_bancarias o
+             where o.user_id = u and o.vinculo_tipo = 'parcelamento' and o.vinculo_id = p.id
+               and o.id <> t.id) < p.num_parcelas;
+      if coalesce(array_length(alvos, 1), 0) = 1 and auto_ok and (
+           not eh_transferencia(t)
+           or exists (select 1 from transacoes_bancarias o
+                      where o.user_id = u and o.vinculo_tipo = 'parcelamento' and o.vinculo_id = alvos[1]
+                        and normalizar_descricao(o.descricao) = desc_t)) then
+        perform _vincular(t.id, u, 'parcelamento', alvos[1], true, null);
+        casadas := casadas + 1;
+        continue;
+      end if;
+      cand := cand || (
+        select coalesce(jsonb_agg(jsonb_build_object('tipo', 'parcelamento', 'id', p.id,
+                 'descricao', p.descricao, 'valor', p.valor_parcela)), '[]'::jsonb)
+        from parcelamentos p where p.id = any(coalesce(alvos, '{}')));
+    end if;
+
+    -- 3. Recorrente nao estimado: valor exato, ou nome no banco com valor ate 20%.
+    select count(*) into n
+    from recorrentes r
+    left join execucoes e on e.user_id = u and e.recorrente_id = r.id and e.ciclo = ciclo_t
+    where r.user_id = u and r.ativo and not r.estimado and r.tipo = t.sentido
+      and (r.meio_pagamento = 'credito') = (t.tipo_conta = 'CREDIT')
+      and ciclo_caixa(r.data_inicio, r.meio_pagamento, u) <= ciclo_t
+      and (r.data_fim is null or ciclo_t <= ciclo_caixa(r.data_fim, r.meio_pagamento, u))
+      and (t.valor = coalesce(e.valor_realizado, r.valor_previsto)
+           or (r.nome_banco = desc_t and t.valor between r.valor_previsto * 0.8 and r.valor_previsto * 1.2))
+      and not exists (select 1 from transacoes_bancarias o
+                      where o.user_id = u and o.vinculo_tipo = 'execucao' and o.vinculo_id = e.id);
+    if n > 0 then
+      select r.*, similarity(normalizar_descricao(r.descricao), desc_t) as sim,
+             (r.nome_banco = desc_t) as pelo_nome
+        into r_alvo
+      from recorrentes r
+      left join execucoes e on e.user_id = u and e.recorrente_id = r.id and e.ciclo = ciclo_t
+      where r.user_id = u and r.ativo and not r.estimado and r.tipo = t.sentido
+        and (r.meio_pagamento = 'credito') = (t.tipo_conta = 'CREDIT')
+        and ciclo_caixa(r.data_inicio, r.meio_pagamento, u) <= ciclo_t
+        and (r.data_fim is null or ciclo_t <= ciclo_caixa(r.data_fim, r.meio_pagamento, u))
+        and (t.valor = coalesce(e.valor_realizado, r.valor_previsto)
+             or (r.nome_banco = desc_t and t.valor between r.valor_previsto * 0.8 and r.valor_previsto * 1.2))
+        and not exists (select 1 from transacoes_bancarias o
+                        where o.user_id = u and o.vinculo_tipo = 'execucao' and o.vinculo_id = e.id)
+      order by (r.nome_banco = desc_t) desc nulls last, sim desc
+      limit 1;
+      if n = 1 and auto_ok and (
+           coalesce(r_alvo.pelo_nome, false)
+           or r_alvo.sim >= 0.2
+           or (t.tipo_conta = 'BANK' and abs(t.data - dia_no_ciclo(ciclo_t, r_alvo.dia_referencia)) <= 3)
+         ) then
+        perform _pagar_execucao(t.id, u, r_alvo.id, ciclo_t, t.valor, t.data, true);
+        casadas := casadas + 1;
+        continue;
+      end if;
+      cand := cand || (
+        select coalesce(jsonb_agg(jsonb_build_object('tipo', 'recorrente', 'id', r.id, 'ciclo', ciclo_t,
+                 'descricao', r.descricao, 'valor', r.valor_previsto)), '[]'::jsonb)
+        from recorrentes r
+        left join execucoes e on e.user_id = u and e.recorrente_id = r.id and e.ciclo = ciclo_t
+        where r.user_id = u and r.ativo and not r.estimado and r.tipo = t.sentido
+          and (r.meio_pagamento = 'credito') = (t.tipo_conta = 'CREDIT')
+          and ciclo_caixa(r.data_inicio, r.meio_pagamento, u) <= ciclo_t
+          and (r.data_fim is null or ciclo_t <= ciclo_caixa(r.data_fim, r.meio_pagamento, u))
+          and (t.valor = coalesce(e.valor_realizado, r.valor_previsto)
+               or (r.nome_banco = desc_t and t.valor between r.valor_previsto * 0.8 and r.valor_previsto * 1.2))
+          and not exists (select 1 from transacoes_bancarias o
+                          where o.user_id = u and o.vinculo_tipo = 'execucao' and o.vinculo_id = e.id));
+    end if;
+
+    -- 4. Lancamento manual existente.
+    select count(*) into n
+    from avulsos a
+    where a.user_id = u and a.transacao_banco_id is null and a.tipo = t.sentido
+      and (a.meio_pagamento = 'credito') = (t.tipo_conta = 'CREDIT')
+      and a.valor = t.valor and abs(a.data - ref_compra) <= 2;
+    if n = 1 and auto_ok then
+      select a.* into a_alvo
+      from avulsos a
+      where a.user_id = u and a.transacao_banco_id is null and a.tipo = t.sentido
+        and (a.meio_pagamento = 'credito') = (t.tipo_conta = 'CREDIT')
+        and a.valor = t.valor and abs(a.data - ref_compra) <= 2;
+      perform _vincular(t.id, u, 'avulso', a_alvo.id, true, null);
+      casadas := casadas + 1;
+      continue;
+    end if;
+    cand := cand || (
+      select coalesce(jsonb_agg(jsonb_build_object('tipo', 'avulso', 'id', a.id,
+               'descricao', a.descricao, 'valor', a.valor, 'data', a.data)), '[]'::jsonb)
+      from avulsos a
+      where a.user_id = u and a.transacao_banco_id is null and a.tipo = t.sentido
+        and (a.meio_pagamento = 'credito') = (t.tipo_conta = 'CREDIT')
+        and abs(a.valor - t.valor) <= t.valor * 0.10 and abs(a.data - ref_compra) <= 3);
+
+    -- 4b. Encargo evidente sem outro candidato: confirma como despesa em
+    -- "Juros e tarifas" (vinculo_automatico; Desfazer apaga o avulso).
+    if cand = '[]'::jsonb and auto_ok and eh_juros_tarifa(t) then
+      cat_enc := _categoria_juros_tarifas(u);
+      insert into avulsos (user_id, data, descricao, tipo, categoria_id, meio_pagamento, valor, transacao_banco_id)
+      values (u, coalesce(t.data_compra_original, t.data), t.descricao, 'despesa', cat_enc, meio_t, t.valor, t.id)
+      returning id into par;
+      update transacoes_bancarias
+         set estado = 'confirmada', vinculo_tipo = 'avulso', vinculo_id = par,
+             vinculo_automatico = true, candidatos = '[]'::jsonb, atualizada_em = now()
+       where id = t.id and user_id = u;
+      casadas := casadas + 1;
+      continue;
+    end if;
+
+    -- 5. Sem casamento: sugestao de categoria pelas regras aprendidas.
+    update transacoes_bancarias
+       set candidatos = cand,
+           categoria_sugerida_id = (
+             select rc.categoria_id from regras_categoria rc
+             where rc.user_id = u and rc.ativa and rc.confirmacoes >= 2
+               and desc_t like rc.padrao || '%'
+             order by length(rc.padrao) desc
+             limit 1),
+           atualizada_em = now()
+     where id = t.id and user_id = u;
+  end loop;
+
+  return casadas;
+end;
+$$;
+
+revoke execute on function casar_transacoes_bancarias(uuid) from public, anon;
+grant execute on function casar_transacoes_bancarias(uuid) to authenticated, service_role;
+grant execute on function eh_pix_com_cartao(transacoes_bancarias), grupo_par_neutro(text) to authenticated;
