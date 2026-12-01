@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabaseClient';
 import { formatBRL, formatData, rotuloCiclo, rotuloMeio, rotuloPeriodo, todayISO } from '../lib/format';
 import { periodoDoCiclo } from '../lib/ciclo';
+import { htmlNavMes, ligarNavMes } from '../lib/navMes';
 
 // Tela "Para revisar" (ESPECIFICACAO.md 14.11). So exibe e chama RPCs: quem
 // decide o que conta no saldo, o ciclo e os candidatos e o banco
@@ -88,10 +89,16 @@ const ROTULO_VINCULO: Record<string, string> = {
   interna: 'transferencia entre suas contas',
 };
 
-function deslocarMeses(ciclo: string, meses: number): string {
-  const d = new Date(`${ciclo}T00:00:00`);
-  d.setMonth(d.getMonth() + meses);
-  return d.toISOString().slice(0, 10);
+// Pix no credito: o Pix "com cartao" e a recarga/retirada da carteira nao contam --
+// o gasto e a cobranca no cartao (Pix + taxa). Mesmos padroes do motor
+// (eh_pix_com_cartao e grupo 3 de grupo_par_neutro).
+function rotuloVinculo(i: { vinculo_tipo: string | null; descricao: string }): string {
+  const d = i.descricao.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  if (i.vinculo_tipo === 'liquidacao' && /^pix enviado .* com cartao$/.test(d))
+    return 'Pix no credito (o gasto conta na cobranca do cartao)';
+  if (i.vinculo_tipo === 'interna' && /^(recarga em carteira via cartao de credito|retirada de saldo por lastro)/.test(d))
+    return 'Pix no credito (movimento da carteira, nao conta)';
+  return ROTULO_VINCULO[i.vinculo_tipo ?? ''] ?? '';
 }
 
 const escapar = (s: string) =>
@@ -164,11 +171,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, filtro: Filtro): Pr
   );
 
   page.innerHTML = `
-    <div class="nav-mes">
-      <button type="button" id="btn-mes-anterior">&lsaquo;</button>
-      <h1>${rotuloCiclo(ciclo)}</h1>
-      <button type="button" id="btn-mes-seguinte">&rsaquo;</button>
-    </div>
+    ${htmlNavMes(rotuloCiclo(ciclo), ciclo)}
     ${periodo ? `<p class="periodo">${rotuloPeriodo(periodo.inicio, periodo.fim)}</p>` : ''}
 
     <section class="cartao resumo-revisar">
@@ -207,8 +210,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, filtro: Filtro): Pr
     }
   `;
 
-  page.querySelector('#btn-mes-anterior')!.addEventListener('click', () => void renderCiclo(page, deslocarMeses(ciclo, -1), filtro));
-  page.querySelector('#btn-mes-seguinte')!.addEventListener('click', () => void renderCiclo(page, deslocarMeses(ciclo, 1), filtro));
+  ligarNavMes(page, ciclo, (c) => void renderCiclo(page, c, filtro));
   page.querySelectorAll<HTMLButtonElement>('.chip').forEach((b) =>
     b.addEventListener('click', () => void renderCiclo(page, ciclo, b.dataset.filtro as Filtro)),
   );
@@ -382,7 +384,7 @@ function renderRevisadas(itens: ItemRevisado[], categorias: Categoria[]): string
       ${itens.map((i) => {
         const como = i.estado === 'ignorada' ? 'Ignorada'
           : i.estado === 'confirmada' ? 'Confirmada como lancamento'
-          : `${i.vinculo_automatico ? 'Vinculada automaticamente' : 'Vinculada'} a ${ROTULO_VINCULO[i.vinculo_tipo ?? ''] ?? ''}${i.vinculado_a ? `: ${i.vinculado_a}` : ''}`;
+          : `${i.vinculo_automatico ? 'Vinculada automaticamente' : 'Vinculada'} a ${rotuloVinculo(i)}${i.vinculado_a ? `: ${i.vinculado_a}` : ''}`;
         return `
           <li data-id="${i.id}">
             <div class="linha-topo">

@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabaseClient';
 import { formatBRL, formatData, rotuloCiclo, rotuloMeio, rotuloOrigem, rotuloPeriodo, todayISO } from '../lib/format';
 import { periodoDoCiclo } from '../lib/ciclo';
+import { htmlNavMes, ligarNavMes } from '../lib/navMes';
 
 type LinhaFluxo = {
   origem_id: string;
@@ -43,12 +44,6 @@ const ROTULO_STATUS: Record<string, string> = {
   cancelado: 'Cancelado',
 };
 
-function deslocarMeses(ciclo: string, meses: number): string {
-  const d = new Date(`${ciclo}T00:00:00`);
-  d.setMonth(d.getMonth() + meses);
-  return d.toISOString().slice(0, 10);
-}
-
 export async function renderTransacoes(page: HTMLElement): Promise<void> {
   page.innerHTML = `<p>Carregando transacoes...</p>`;
 
@@ -83,11 +78,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, resumido: boolean):
   const linhasTipadas = (linhas ?? []) as LinhaFluxo[];
 
   page.innerHTML = `
-    <div class="nav-mes">
-      <button type="button" id="btn-mes-anterior">&lsaquo;</button>
-      <h1>${rotuloCiclo(ciclo)}</h1>
-      <button type="button" id="btn-mes-seguinte">&rsaquo;</button>
-    </div>
+    ${htmlNavMes(rotuloCiclo(ciclo), ciclo)}
     ${periodo ? `<p class="periodo">${rotuloPeriodo(periodo.inicio, periodo.fim)}</p>` : ''}
     <button type="button" id="btn-alternar-modo" class="btn-link">
       ${resumido ? 'Ver detalhado (editar)' : 'Ver resumido'}
@@ -101,12 +92,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, resumido: boolean):
     }
   `;
 
-  page.querySelector('#btn-mes-anterior')!.addEventListener('click', () => {
-    void renderCiclo(page, deslocarMeses(ciclo, -1), resumido);
-  });
-  page.querySelector('#btn-mes-seguinte')!.addEventListener('click', () => {
-    void renderCiclo(page, deslocarMeses(ciclo, 1), resumido);
-  });
+  ligarNavMes(page, ciclo, (c) => void renderCiclo(page, c, resumido));
   page.querySelector('#btn-alternar-modo')!.addEventListener('click', () => {
     void renderCiclo(page, ciclo, !resumido);
   });

@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabaseClient';
 import { formatBRL, rotuloCiclo, rotuloPeriodo, todayISO } from '../lib/format';
 import { periodoDoCiclo } from '../lib/ciclo';
+import { htmlNavMes, ligarNavMes } from '../lib/navMes';
 
 type ResumoCiclo = {
   receitas: number;
@@ -20,12 +21,6 @@ type CategoriaLinha = { categoria_nome: string; total: number };
 const CORES_CATEGORIA = ['#d95926', '#199e70', '#c98500', '#d55181', '#9085e9'];
 const COR_OUTRAS = '#6b7280';
 const MAX_CATEGORIAS_VISIVEIS = 5;
-
-function deslocarMeses(ciclo: string, meses: number): string {
-  const d = new Date(`${ciclo}T00:00:00`);
-  d.setMonth(d.getMonth() + meses);
-  return d.toISOString().slice(0, 10);
-}
 
 export async function renderResumo(page: HTMLElement): Promise<void> {
   page.innerHTML = `<p>Carregando resumo...</p>`;
@@ -104,11 +99,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, cicloAtual: string,
   const categorias = (categoriasRes.data ?? []) as CategoriaLinha[];
 
   page.innerHTML = `
-    <div class="nav-mes">
-      <button type="button" id="btn-mes-anterior">&lsaquo;</button>
-      <h1>Resumo — ${rotuloCiclo(ciclo)}</h1>
-      <button type="button" id="btn-mes-seguinte">&rsaquo;</button>
-    </div>
+    ${htmlNavMes(`Resumo — ${rotuloCiclo(ciclo)}`, ciclo)}
     ${periodo ? `<p class="periodo">${rotuloPeriodo(periodo.inicio, periodo.fim)}</p>` : ''}
     ${ciclo === cicloAtual ? '' : '<p class="msg">Ciclo atual: ' + rotuloCiclo(cicloAtual) + '</p>'}
 
@@ -139,12 +130,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, cicloAtual: string,
     ${painelFixo}
   `;
 
-  page.querySelector('#btn-mes-anterior')!.addEventListener('click', () => {
-    void renderCiclo(page, deslocarMeses(ciclo, -1), cicloAtual, painelFixo);
-  });
-  page.querySelector('#btn-mes-seguinte')!.addEventListener('click', () => {
-    void renderCiclo(page, deslocarMeses(ciclo, 1), cicloAtual, painelFixo);
-  });
+  ligarNavMes(page, ciclo, (c) => void renderCiclo(page, c, cicloAtual, painelFixo));
 }
 
 function renderRankingCategorias(categorias: CategoriaLinha[]): string {
