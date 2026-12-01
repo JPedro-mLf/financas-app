@@ -1965,3 +1965,18 @@ e `16_transferencia_propria_um_lado.sql`. Aplicadas no v2.
   do motor ligou como "pagamento de fatura" (eram a transferência para a
   carteira que depois pagou a fatura) voltaram para revisão e viraram par
   interno; a entrada na carteira deixou de contar como receita.
+
+### 14.34 Revisar por mês ou por banco (01/12/2026) [decidido]
+
+Migration `20261201000004` (`v_revisadas` ganha `tipo_conta` no fim). Aplicada no v2.
+
+- No topo do Revisar, **"Por mês | Por banco"**. Por mês é a tela de antes
+  (ciclo, setas e seletor de mês).
+- **Por banco:** um seletor de conta, separando conta e cartão ("Nubank ·
+  cartão (171)"), com todos os meses, mais recentes primeiro e um título por
+  mês, para conferir lado a lado com o app do banco. Filtros, Revisadas e
+  Parceladas (só no cartão) valem dentro da conta escolhida. O vínculo manual
+  continua buscando lançamentos do mês da própria transação.
+- Mostra 50 itens por vez ("Mostrar mais"). O modo e a conta ficam guardados
+  no aparelho (`localStorage`, com fallback se não houver).
+- Consultas por conta, com o papel do app: 4 a 8 ms no v2.

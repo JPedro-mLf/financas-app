@@ -468,3 +468,39 @@ button:disabled {
 .selo-confere { color: var(--cor-sucesso); border-color: var(--cor-sucesso); white-space: normal; }
 .acao-lote { margin-bottom: 1rem; }
 .acao-lote .msg { margin: 0.35rem 0 0; font-size: 0.78rem; }
+
+/* Revisar por mes ou por banco (ESPECIFICACAO.md 14.34). */
+.modo-revisar {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.modo-revisar .chip {
+  flex: 1;
+}
+
+.seletor-conta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.25rem;
+  font-size: 0.85rem;
+  color: var(--cor-texto-fraco);
+}
+
+.seletor-conta select {
+  font-size: 1.05rem;
+}
+
+.mes-grupo {
+  margin: 1.25rem 0 0.5rem;
+  font-size: 0.95rem;
+  text-transform: capitalize;
+  color: var(--cor-texto-fraco);
+}
+
+#btn-mostrar-mais {
+  width: 100%;
+  margin-top: 0.75rem;
+}

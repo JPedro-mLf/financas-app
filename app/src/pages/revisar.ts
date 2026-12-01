@@ -106,6 +106,33 @@ const escapar = (s: string) =>
 
 const sinal = (sentido: string) => (sentido === 'receita' ? '+' : '-');
 
+// Dois jeitos de revisar (ESPECIFICACAO.md 14.34): por mes (ciclo) ou por
+// conta de um banco (todos os meses, mais recentes primeiro, para conferir
+// lado a lado com o app do banco). A escolha fica guardada neste aparelho.
+type TipoConta = 'BANK' | 'CREDIT';
+type Escopo = { modo: 'mes'; ciclo: string } | { modo: 'banco'; banco: string; tipo: TipoConta };
+type ContaFila = { banco: string; tipo: TipoConta; n: number };
+
+const POR_PAGINA = 50;
+let cicloAtualGuardado = '';
+
+const lerPreferencia = (chave: string): string | null => {
+  try {
+    return localStorage.getItem(chave);
+  } catch {
+    return null;
+  }
+};
+const gravarPreferencia = (chave: string, valor: string): void => {
+  try {
+    localStorage.setItem(chave, valor);
+  } catch {
+    /* sem armazenamento: so nao lembra a escolha */
+  }
+};
+
+const rotuloConta = (banco: string, tipo: TipoConta) => `${banco} · ${tipo === 'CREDIT' ? 'cartao' : 'conta'}`;
+
 export async function renderRevisar(page: HTMLElement): Promise<void> {
   page.innerHTML = `<p>Carregando...</p>`;
   const { data: cicloAtual, error } = await supabase.rpc('ciclo', { d: todayISO() });
@@ -113,35 +140,90 @@ export async function renderRevisar(page: HTMLElement): Promise<void> {
     page.innerHTML = `<p class="msg erro">Erro ao calcular o ciclo atual: ${error?.message ?? ''}</p>`;
     return;
   }
-  await renderCiclo(page, cicloAtual, 'todas');
+  cicloAtualGuardado = cicloAtual as string;
+  const conta = lerPreferencia('revisar.conta');
+  if (lerPreferencia('revisar.modo') === 'banco' && conta) {
+    const [banco, tipo] = conta.split('|');
+    await renderEscopo(page, { modo: 'banco', banco, tipo: tipo as TipoConta }, 'todas');
+    return;
+  }
+  await renderEscopo(page, { modo: 'mes', ciclo: cicloAtualGuardado }, 'todas');
 }
 
-async function renderCiclo(page: HTMLElement, ciclo: string, filtro: Filtro): Promise<void> {
-  page.innerHTML = `<p>Carregando...</p>`;
+// Contas com itens para revisar e a contagem de cada uma (seletor do modo banco).
+async function contasComItens(): Promise<ContaFila[]> {
+  const { data } = await supabase.from('v_para_revisar').select('banco, tipo_conta');
+  const mapa = new Map<string, number>();
+  for (const l of (data ?? []) as { banco: string | null; tipo_conta: TipoConta }[]) {
+    if (!l.banco) continue;
+    const k = `${l.banco}|${l.tipo_conta}`;
+    mapa.set(k, (mapa.get(k) ?? 0) + 1);
+  }
+  return [...mapa.entries()]
+    .map(([k, n]) => ({ banco: k.split('|')[0], tipo: k.split('|')[1] as TipoConta, n }))
+    .sort((a, b) => b.n - a.n);
+}
 
-  const [resumoRes, itensRes, revisadasRes, categoriasRes, periodo, parceladasRes] = await Promise.all([
+// No modo banco, um titulo a cada mes; no modo mes, lista simples.
+function listaAgrupada<T extends { data: string }>(itens: T[], agrupar: boolean, li: (i: T) => string): string {
+  if (!agrupar) return `<ul class="lista-ciclo lista-revisar">${itens.map(li).join('')}</ul>`;
+  let html = '';
+  let mesAtual = '';
+  for (const i of itens) {
+    const mes = i.data.slice(0, 7);
+    if (mes !== mesAtual) {
+      if (mesAtual) html += '</ul>';
+      html += `<h3 class="mes-grupo">${rotuloCiclo(`${mes}-01`)}</h3><ul class="lista-ciclo lista-revisar">`;
+      mesAtual = mes;
+    }
+    html += li(i);
+  }
+  return html + (mesAtual ? '</ul>' : '');
+}
+
+async function renderEscopo(page: HTMLElement, escopo: Escopo, filtro: Filtro, limite = POR_PAGINA): Promise<void> {
+  page.innerHTML = `<p>Carregando...</p>`;
+  const porBanco = escopo.modo === 'banco';
+  const soConta = escopo.modo === 'banco' && escopo.tipo === 'BANK';
+  // Mesmo recorte nas views: ciclo, ou banco (+ tipo de conta).
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const recorte = (q: any, comTipo = true): any =>
+    escopo.modo === 'mes'
+      ? q.eq('ciclo', escopo.ciclo)
+      : comTipo
+        ? q.eq('banco', escopo.banco).eq('tipo_conta', escopo.tipo)
+        : q.eq('banco', escopo.banco);
+
+  const [resumoRes, itensRes, revisadasRes, categoriasRes, periodo, parceladasRes, contas] = await Promise.all([
     supabase.from('v_resumo_banco').select('itens_para_revisar, valor_provisorio_no_saldo, valor_fora_do_saldo, saidas_proprias_sem_par').maybeSingle(),
-    supabase
-      .from('v_para_revisar')
-      .select('id, data, valor, sentido, descricao, tipo_conta, tipo_operacao, meio_inferido, parcela_numero, parcela_total, transferencia_propria, candidatos, categoria_sugerida_id, banco, conta_no_saldo')
-      .eq('ciclo', ciclo)
-      .order('data')
+    recorte(
+      supabase
+        .from('v_para_revisar')
+        .select('id, data, valor, sentido, descricao, tipo_conta, tipo_operacao, meio_inferido, parcela_numero, parcela_total, transferencia_propria, candidatos, categoria_sugerida_id, banco, conta_no_saldo'),
+    )
+      .order('data', { ascending: !porBanco })
       .order('descricao'),
     filtro === 'revisadas'
-      ? supabase
-          .from('v_revisadas')
-          .select('id, data, valor, sentido, descricao, estado, vinculo_tipo, vinculo_automatico, removida_em, banco, vinculado_a, categoria_id, categoria_nome')
-          .eq('ciclo', ciclo)
-          .order('data')
+      ? recorte(
+          supabase
+            .from('v_revisadas')
+            .select('id, data, valor, sentido, descricao, estado, vinculo_tipo, vinculo_automatico, removida_em, banco, vinculado_a, categoria_id, categoria_nome'),
+        ).order('data', { ascending: !porBanco })
       : Promise.resolve({ data: [], error: null }),
     supabase.from('categorias').select('id, nome, tipo').eq('ativa', true).order('nome'),
-    periodoDoCiclo(ciclo),
-    supabase
-      .from('v_parceladas_banco')
-      .select('id, data, valor, descricao, parcela_numero, parcela_total, banco, parcelamento_descricao, parcelamento_valor, parcelamento_total, situacao, candidatos')
-      .eq('ciclo', ciclo)
-      .order('situacao', { ascending: false })
-      .order('data'),
+    escopo.modo === 'mes' ? periodoDoCiclo(escopo.ciclo) : Promise.resolve(null),
+    // Parceladas so existem no cartao.
+    soConta
+      ? Promise.resolve({ data: [], error: null })
+      : recorte(
+          supabase
+            .from('v_parceladas_banco')
+            .select('id, data, valor, descricao, parcela_numero, parcela_total, banco, parcelamento_descricao, parcelamento_valor, parcelamento_total, situacao, candidatos'),
+          false,
+        )
+          .order('situacao', { ascending: false })
+          .order('data', { ascending: !porBanco }),
+    porBanco ? contasComItens() : Promise.resolve([] as ContaFila[]),
   ]);
 
   if (resumoRes.error || itensRes.error || revisadasRes.error || categoriasRes.error || parceladasRes.error) {
@@ -160,6 +242,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, filtro: Filtro): Pr
   const todos = (itensRes.data ?? []) as ItemRevisar[];
   const categorias = (categoriasRes.data ?? []) as Categoria[];
   const parceladas = (parceladasRes.data ?? []) as ItemParcelado[];
+  const revisadas = (revisadasRes.data ?? []) as ItemRevisado[];
   const semCadastro = parceladas.filter((p) => p.situacao === 'sem_cadastro').length;
   const saidasProprias = resumo?.saidas_proprias_sem_par ?? 0;
   const itens = todos.filter((i) =>
@@ -169,10 +252,31 @@ async function renderCiclo(page: HTMLElement, ciclo: string, filtro: Filtro): Pr
     : filtro === 'sugestao' ? i.candidatos.length > 0
     : false,
   );
+  const restantes = (filtro === 'revisadas' ? revisadas.length : itens.length) - limite;
+
+  // Conta escolhida que ficou sem itens continua no seletor (com 0).
+  const listaContas = contas as ContaFila[];
+  if (escopo.modo === 'banco' && !listaContas.some((c) => c.banco === escopo.banco && c.tipo === escopo.tipo)) {
+    listaContas.push({ banco: escopo.banco, tipo: escopo.tipo, n: 0 });
+  }
+
+  const cabecalho = escopo.modo === 'mes'
+    ? `${htmlNavMes(rotuloCiclo(escopo.ciclo), escopo.ciclo)}
+       ${periodo ? `<p class="periodo">${rotuloPeriodo(periodo.inicio, periodo.fim)}</p>` : ''}`
+    : `<label class="seletor-conta">Conta
+         <select id="seletor-conta">
+           ${listaContas.map((c) => `<option value="${escapar(`${c.banco}|${c.tipo}`)}" ${
+             c.banco === escopo.banco && c.tipo === escopo.tipo ? 'selected' : ''}>${escapar(rotuloConta(c.banco, c.tipo))} (${c.n})</option>`).join('')}
+         </select>
+       </label>
+       <p class="periodo">Todos os meses, mais recentes primeiro</p>`;
 
   page.innerHTML = `
-    ${htmlNavMes(rotuloCiclo(ciclo), ciclo)}
-    ${periodo ? `<p class="periodo">${rotuloPeriodo(periodo.inicio, periodo.fim)}</p>` : ''}
+    <div class="modo-revisar" role="group" aria-label="Revisar por">
+      <button type="button" class="chip ${porBanco ? '' : 'ativo'}" data-modo="mes">Por mes</button>
+      <button type="button" class="chip ${porBanco ? 'ativo' : ''}" data-modo="banco">Por banco</button>
+    </div>
+    ${cabecalho}
 
     <section class="cartao resumo-revisar">
       <p><strong>${resumo?.itens_para_revisar ?? 0}</strong> para revisar (todos os meses)</p>
@@ -181,11 +285,12 @@ async function renderCiclo(page: HTMLElement, ciclo: string, filtro: Filtro): Pr
     </section>
 
     <div class="filtros">
-      ${FILTROS.map((f) => `<button type="button" class="chip ${f.id === filtro ? 'ativo' : ''}" data-filtro="${f.id}">${f.rotulo}${
-        f.id === 'revisadas' ? ''
-          : f.id === 'parceladas' ? ` (${semCadastro} sem cadastro)`
-          : ` (${contar(todos, f.id)})`
-      }</button>`).join('')}
+      ${FILTROS.filter((f) => !(f.id === 'parceladas' && soConta))
+        .map((f) => `<button type="button" class="chip ${f.id === filtro ? 'ativo' : ''}" data-filtro="${f.id}">${f.rotulo}${
+          f.id === 'revisadas' ? ''
+            : f.id === 'parceladas' ? ` (${semCadastro} sem cadastro)`
+            : ` (${contar(todos, f.id)})`
+        }</button>`).join('')}
     </div>
 
     ${
@@ -201,21 +306,60 @@ async function renderCiclo(page: HTMLElement, ciclo: string, filtro: Filtro): Pr
     }
     ${
       filtro === 'revisadas'
-        ? renderRevisadas((revisadasRes.data ?? []) as ItemRevisado[], categorias)
+        ? renderRevisadas(revisadas.slice(0, limite), categorias, porBanco)
         : filtro === 'parceladas'
         ? renderParceladas(parceladas)
         : itens.length === 0
-          ? '<p class="msg">Nada para revisar neste filtro e ciclo.</p>'
-          : `<ul class="lista-ciclo lista-revisar">${itens.map((i) => renderItem(i, categorias)).join('')}</ul>`
+          ? `<p class="msg">Nada para revisar neste filtro e ${porBanco ? 'conta' : 'ciclo'}.</p>`
+          : listaAgrupada(itens.slice(0, limite), porBanco, (i) => renderItem(i, categorias))
+    }
+    ${
+      filtro !== 'parceladas' && restantes > 0
+        ? `<button type="button" class="btn-secundario" id="btn-mostrar-mais">Mostrar mais (${restantes} restantes)</button>`
+        : ''
     }
   `;
 
-  ligarNavMes(page, ciclo, (c) => void renderCiclo(page, c, filtro));
-  page.querySelectorAll<HTMLButtonElement>('.chip').forEach((b) =>
-    b.addEventListener('click', () => void renderCiclo(page, ciclo, b.dataset.filtro as Filtro)),
+  const ir = (novo: Escopo, f: Filtro = filtro) => void renderEscopo(page, novo, f);
+
+  if (escopo.modo === 'mes') {
+    ligarNavMes(page, escopo.ciclo, (c) => ir({ modo: 'mes', ciclo: c }));
+  } else {
+    page.querySelector<HTMLSelectElement>('#seletor-conta')!.addEventListener('change', (e) => {
+      const [banco, tipo] = (e.currentTarget as HTMLSelectElement).value.split('|');
+      gravarPreferencia('revisar.conta', `${banco}|${tipo}`);
+      ir({ modo: 'banco', banco, tipo: tipo as TipoConta }, 'todas');
+    });
+  }
+
+  page.querySelectorAll<HTMLButtonElement>('.modo-revisar .chip').forEach((b) =>
+    b.addEventListener('click', async () => {
+      if (b.dataset.modo === 'mes') {
+        gravarPreferencia('revisar.modo', 'mes');
+        ir({ modo: 'mes', ciclo: cicloAtualGuardado }, 'todas');
+        return;
+      }
+      gravarPreferencia('revisar.modo', 'banco');
+      const guardada = lerPreferencia('revisar.conta');
+      if (guardada) {
+        const [banco, tipo] = guardada.split('|');
+        ir({ modo: 'banco', banco, tipo: tipo as TipoConta }, 'todas');
+        return;
+      }
+      // Primeira vez: comeca pela conta com mais itens.
+      const [primeira] = await contasComItens();
+      if (!primeira) return;
+      gravarPreferencia('revisar.conta', `${primeira.banco}|${primeira.tipo}`);
+      ir({ modo: 'banco', banco: primeira.banco, tipo: primeira.tipo }, 'todas');
+    }),
   );
 
-  const recarregar = () => renderCiclo(page, ciclo, filtro);
+  page.querySelectorAll<HTMLButtonElement>('.filtros .chip').forEach((b) =>
+    b.addEventListener('click', () => ir(escopo, b.dataset.filtro as Filtro)),
+  );
+  page.querySelector('#btn-mostrar-mais')?.addEventListener('click', () => void renderEscopo(page, escopo, filtro, limite + POR_PAGINA));
+
+  const recarregar = () => renderEscopo(page, escopo, filtro, limite);
   wireItens(page, recarregar);
 
   page.querySelector<HTMLButtonElement>('#btn-ignorar-proprias')?.addEventListener('click', async (e) => {
@@ -377,11 +521,9 @@ function renderAjuste(i: ItemRevisado, categorias: Categoria[]): string {
     <button type="button" class="btn-ajustar">Salvar categoria</button>`;
 }
 
-function renderRevisadas(itens: ItemRevisado[], categorias: Categoria[]): string {
-  if (itens.length === 0) return '<p class="msg">Nada revisado neste ciclo.</p>';
-  return `
-    <ul class="lista-ciclo lista-revisar">
-      ${itens.map((i) => {
+function renderRevisadas(itens: ItemRevisado[], categorias: Categoria[], agrupar = false): string {
+  if (itens.length === 0) return '<p class="msg">Nada revisado aqui.</p>';
+  return listaAgrupada(itens, agrupar, (i) => {
         const como = i.estado === 'ignorada' ? 'Ignorada'
           : i.estado === 'confirmada' ? 'Confirmada como lancamento'
           : `${i.vinculo_automatico ? 'Vinculada automaticamente' : 'Vinculada'} a ${rotuloVinculo(i)}${i.vinculado_a ? `: ${i.vinculado_a}` : ''}`;
@@ -400,8 +542,7 @@ function renderRevisadas(itens: ItemRevisado[], categorias: Categoria[]): string
             </div>
             <p class="msg msg-linha" hidden></p>
           </li>`;
-      }).join('')}
-    </ul>`;
+  });
 }
 
 function wireItens(page: HTMLElement, recarregar: () => Promise<void>): void {
