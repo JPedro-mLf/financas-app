@@ -112,6 +112,12 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
       ${mfaAtivo ? '' : '<button id="btn-mfa-enroll" type="button">Ativar MFA</button>'}
       <div id="mfa-enroll-area"></div>
     </section>
+
+    <section class="cartao">
+      <h2>Sessao</h2>
+      <p class="msg">Para entrar de novo sera preciso a senha e o codigo do autenticador.</p>
+      <button id="btn-sair" type="button" class="btn-secundario">Sair</button>
+    </section>
   `;
 
   wireConfigForm(page, userId);
@@ -119,6 +125,12 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
   wireDescontoForm(page);
   wireSaldoForm(page, userId, cicloAtual);
   wireMfaEnroll(page);
+
+  page.querySelector<HTMLButtonElement>('#btn-sair')!.addEventListener('click', async (e) => {
+    (e.currentTarget as HTMLButtonElement).disabled = true;
+    // O onAuthStateChange do main.ts leva para o login quando a sessao some.
+    await supabase.auth.signOut();
+  });
 }
 
 function wireConfigForm(page: HTMLElement, userId: string | undefined): void {

@@ -1939,3 +1939,25 @@ acesso liberado; sem login → nenhuma linha.
 **Produção:** as migrations 000009 a 000015 ainda não foram aplicadas lá. Ao
 aplicá-las, usar `db push --include-all` e, no fim, `select
 public.aplicar_guarda_mfa();` (elas recriam funções definer sem a guarda).
+
+### 14.33 Pagamento de fatura e transferências que contavam em dobro (01/12/2026) [decidido]
+
+Migrations `20261201000001` e `20261201000002`, testes `15_pagamento_de_fatura.sql`
+e `16_transferencia_propria_um_lado.sql`. Aplicadas no v2.
+
+- **Pagamento de fatura com tipo "PAGAMENTO":** o motor só reconhecia o lado do
+  cartão com `PAGAMENTO_FATURA`. Santander e Inter mandam `PAGAMENTO`
+  ("Pagamento de fatura", "Pagamento on line"). A saída da conta que pagou a
+  fatura contava como despesa provisória, somada às compras do cartão. Agora
+  `eh_pagamento_de_fatura` aceita `PAGAMENTO` com descrição de pagamento (no
+  Nubank o mesmo tipo cobre estorno e encerramento de dívida, que ficam de
+  fora). Vale também para fatura paga por Pix (mesmo valor, ±3 dias).
+- **"PARC SALDO DE FATURA"** (Santander) entra como crédito do saldo financiado (14.25).
+- **Transferência com CPF só de um lado:** alguns bancos não mandam o documento
+  do destino no Pix enviado. O par interno agora se forma com um lado do
+  próprio CPF se as descrições têm duas ou mais palavras do nome em comum
+  (`palavras_em_comum`).
+- **Vínculos antigos corrigidos:** saídas do próprio CPF que uma versão antiga
+  do motor ligou como "pagamento de fatura" (eram a transferência para a
+  carteira que depois pagou a fatura) voltaram para revisão e viraram par
+  interno; a entrada na carteira deixou de contar como receita.
