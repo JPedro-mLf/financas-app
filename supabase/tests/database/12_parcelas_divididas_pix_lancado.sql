@@ -55,6 +55,7 @@ select is(pg_temp.estado('a2000000-0000-0000-0000-000000000005') || ' ' || pg_te
 -- Desfazer devolve o avulso como era.
 set role authenticated;
 set request.jwt.claim.sub = 'aaaaeeee-0000-0000-0000-000000000001';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 select desfazer_transacao('a2000000-0000-0000-0000-000000000007');
 set role postgres;
 select is((select valor::text || ' ' || meio_pagamento || ' ' || coalesce(transacao_banco_id::text, 'livre')

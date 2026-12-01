@@ -25,6 +25,7 @@ values ('11111111-1111-1111-1111-111111111111', 27, 3, 3);
 
 -- As funcoes sem uid usam o usuario logado (migration 20261128000001).
 set request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 
 -- Segundo usuario com outro cartao: prova que cada um le a PROPRIA config
 -- mesmo sem RLS (role postgres), o bug que o teste 04 pegou no projeto v2.

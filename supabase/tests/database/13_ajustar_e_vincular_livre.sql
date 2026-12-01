@@ -26,6 +26,7 @@ insert into transacoes_bancarias (id, user_id, pluggy_id, chave_dedupe, conta_pl
 
 set role authenticated;
 set request.jwt.claim.sub = 'aaaaffff-0000-0000-0000-000000000001';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 
 select confirmar_transacao('92000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000001');
 select ajustar_lancamento_revisado('92000000-0000-0000-0000-000000000001', '90000000-0000-0000-0000-000000000002', 'Lanche');
@@ -45,6 +46,7 @@ select is((select estado || '/' || vinculo_tipo from transacoes_bancarias where 
   'vinculada/avulso', 'vincula ao lancamento escolhido');
 
 set request.jwt.claim.sub = 'aaaaffff-0000-0000-0000-000000000002';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 select throws_ok($$ select opcoes_de_vinculo('92000000-0000-0000-0000-000000000002') $$,
   'P0001', 'transacao nao encontrada ou ja revisada', 'outro usuario nao ve as opcoes');
 set role postgres;

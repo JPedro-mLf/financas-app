@@ -15,7 +15,13 @@ export async function renderLogin(root: HTMLElement): Promise<void> {
         <label>Codigo do autenticador<input type="text" name="codigo" inputmode="numeric" pattern="[0-9]*" required autocomplete="one-time-code"></label>
         <button type="submit">Confirmar</button>
         <p class="msg erro" id="mfa-erro" hidden></p>
+        <button type="button" class="btn-link" id="btn-trocar-conta">Entrar com outra conta</button>
       </form>
+      <p class="msg erro" id="sem-mfa" hidden>
+        Esta conta ainda nao tem verificacao em duas etapas (MFA) e o app exige MFA para
+        mostrar os dados. Cadastre um fator TOTP pelo painel do Supabase (Authentication)
+        e entre de novo.
+      </p>
     </div>
   `;
 
@@ -43,15 +49,33 @@ export async function renderLogin(root: HTMLElement): Promise<void> {
     await afterPasswordStep();
   });
 
+  // O banco exige senha + codigo (aal2). Sessao so com senha fica neste passo.
   async function afterPasswordStep(): Promise<void> {
     const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
-    if (aal && aal.nextLevel === 'aal2' && aal.nextLevel !== aal.currentLevel) {
-      loginForm.hidden = true;
-      mfaForm.hidden = false;
+    if (aal?.currentLevel === 'aal2') {
+      navigate('/');
       return;
     }
-    navigate('/');
+    loginForm.hidden = true;
+    if (aal?.nextLevel === 'aal2') {
+      mfaForm.hidden = false;
+      mfaForm.querySelector<HTMLInputElement>('input[name="codigo"]')?.focus();
+    } else {
+      root.querySelector<HTMLParagraphElement>('#sem-mfa')!.hidden = false;
+      await supabase.auth.signOut();
+      loginForm.hidden = false;
+    }
   }
+
+  root.querySelector('#btn-trocar-conta')!.addEventListener('click', async () => {
+    await supabase.auth.signOut();
+    mfaForm.hidden = true;
+    loginForm.hidden = false;
+  });
+
+  // Ja existe sessao (ex.: app fechado entre a senha e o codigo): retoma do passo certo.
+  const { data: sessaoAtual } = await supabase.auth.getSession();
+  if (sessaoAtual.session) await afterPasswordStep();
 
   mfaForm.addEventListener('submit', async (e) => {
     e.preventDefault();

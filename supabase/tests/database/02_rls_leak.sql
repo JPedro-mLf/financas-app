@@ -61,6 +61,7 @@ set role postgres;
 -- 2) usuario2 autenticado nao enxerga nada do usuario1.
 set role authenticated;
 set request.jwt.claim.sub = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 
 select is((select count(*) from categorias)::int, 0, 'usuario2 nao ve categorias do usuario1');
 select is((select count(*) from avulsos)::int, 0, 'usuario2 nao ve avulsos do usuario1');
@@ -74,6 +75,7 @@ set role postgres;
 -- 3) usuario1 autenticado enxerga o que e dele.
 set role authenticated;
 set request.jwt.claim.sub = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 
 select is((select count(*) from categorias)::int, 1, 'usuario1 ve a propria categoria');
 select is((select count(*) from avulsos)::int, 1, 'usuario1 ve o proprio avulso');

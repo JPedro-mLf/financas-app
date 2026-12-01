@@ -1897,3 +1897,45 @@ Migration `20261128000015`, teste `13_ajustar_e_vincular_livre.sql`. Aplicada no
   livres, os recorrentes ainda sem banco e as parcelas do ciclo da transação,
   todos do mesmo sentido (`opcoes_de_vinculo`, com segurança de chamador e
   RLS). O vínculo continua sendo feito por `vincular_transacao`.
+
+### 14.32 MFA obrigatório no próprio banco (30/11/2026) [decidido]
+
+Migrations `20261130000001` e `20261130000002`, testes `14_mfa_obrigatorio.sql`
+e `05_privilegios.sql`. Aplicadas no v2 e na produção (backups completos antes).
+
+Até aqui o segundo fator só era cobrado pela tela de login. Com só a senha, a
+sessão fica "aal1" e a API respondia mesmo assim. Agora o banco só entrega ou
+altera dados de sessão "aal2" (senha + código TOTP), em três camadas:
+
+1. **Antes de toda requisição da API** (`pgrst.db_pre_request` =
+   `checar_mfa_requisicao`): sessão de usuário sem aal2 recebe 403, seja tabela,
+   view, RPC ou GraphQL.
+2. **Política RESTRITIVA `exige_mfa`** em toda tabela do `public`
+   (`sessao_com_mfa()`): mesmo que algo escape da camada 1, a RLS não devolve
+   nem aceita linha sem aal2.
+3. **Funções SECURITY DEFINER expostas ao app** chamam `exigir_mfa()` no início.
+   `aplicar_guarda_mfa()` (só administrador) insere a chamada; uma migration
+   que recriar uma dessas funções precisa trazer `perform public.exigir_mfa();`
+   ou rodar `select public.aplicar_guarda_mfa();` no fim. O teste 14 acusa.
+
+A sincronização conecta direto no Postgres (papel administrativo) e não passa
+por nenhuma das camadas. O keepalive (anon) continua passando, sem ver linhas.
+
+**App:** a rota só abre com sessão aal2. Sessão só com senha (ex.: app fechado
+entre a senha e o código) volta ao login já no passo do código. Conta sem fator
+TOTP verificado não entra (cadastrar o fator pelo painel do Supabase).
+
+**Privilégios da produção alinhados ao v2** (`20261130000002`): o app só lê as
+tabelas da integração e as views; funções internas (`_vincular`,
+`_pagar_execucao`, `usuario_efetivo`, de gatilho e de evento) fora do alcance do
+app; sem login, nenhuma função do `public` além das duas da checagem; objetos
+futuros não nascem abertos para anon/authenticated.
+
+**Verificado ponta a ponta nos dois projetos** pela API real, com um usuário
+descartável criado e apagado no teste: senha errada recusada; só senha → 403 em
+tabela, view, RPC e gravação; código errado recusado; código certo → aal2 e
+acesso liberado; sem login → nenhuma linha.
+
+**Produção:** as migrations 000009 a 000015 ainda não foram aplicadas lá. Ao
+aplicá-las, usar `db push --include-all` e, no fim, `select
+public.aplicar_guarda_mfa();` (elas recriam funções definer sem a guarda).

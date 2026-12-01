@@ -90,6 +90,7 @@ select is(pg_temp.total('2030-04-01'), -300.00::numeric,
 -- Confirmar uma compra provisoria: troca de caminho, o total nao muda.
 set role authenticated;
 set request.jwt.claim.sub = '66666666-6666-6666-6666-666666666666';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 select confirmar_transacao('b0000000-0000-0000-0000-000000000001', 'c0000000-0000-0000-0000-000000000001');
 set role postgres;
 select is(pg_temp.total('2030-04-01'), -300.00::numeric, 'confirmar compra provisoria nao soma duas vezes');
@@ -261,6 +262,7 @@ select is(pg_temp.estado('b0000000-0000-0000-0000-000000000020'), 'para_revisar'
 -- Seguranca: outro usuario nao age sobre transacao alheia.
 set role authenticated;
 set request.jwt.claim.sub = '77777777-7777-7777-7777-777777777777';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 select throws_ok($$ select confirmar_transacao('b0000000-0000-0000-0000-000000000005', 'c0000000-0000-0000-0000-000000000001') $$,
   'P0001', 'transacao nao encontrada ou ja revisada', 'intruso nao confirma transacao de outro usuario');
 select throws_ok($$ select casar_transacoes_bancarias('66666666-6666-6666-6666-666666666666') $$,
@@ -269,6 +271,7 @@ select throws_ok($$ insert into transacoes_bancarias (pluggy_id, chave_dedupe, c
                     values ('x', 'x', 'x', 'BANK', '2030-01-01', 1, 'despesa', 'x') $$,
   '42501', null, 'cliente nao insere direto na staging');
 set request.jwt.claim.sub = '66666666-6666-6666-6666-666666666666';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 select throws_ok($$ update avulsos set transacao_banco_id = 'b0000000-0000-0000-0000-000000000005'
                     where id = 'a0000000-0000-0000-0000-00000000005a' $$,
   'P0001', 'transacao_banco_id so e definido pela revisao bancaria', 'cliente nao vincula avulso direto');

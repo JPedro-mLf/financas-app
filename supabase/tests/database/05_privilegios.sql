@@ -9,7 +9,7 @@ set role postgres;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
 
-select plan(7);
+select plan(9);
 
 create temp view objetos as
 select c.oid, c.relname, c.relkind
@@ -65,6 +65,20 @@ select is(
   (select string_agg(relname, ', ') from objetos
    where relkind = 'v' and not has_table_privilege('authenticated', oid, 'SELECT')),
   null, 'authenticated mantem leitura em todas as views');
+
+-- Funcoes (migration 20261130000002): sem login so as da checagem de MFA;
+-- auxiliares internas fora do alcance do app.
+select is(
+  (select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')
+     and p.proname not in ('sessao_com_mfa', 'checar_mfa_requisicao')),
+  null, 'anon nao executa funcoes do public');
+select is(
+  (select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+   where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
+     and (p.proname in ('_vincular', '_pagar_execucao', 'usuario_efetivo', 'aplicar_guarda_mfa')
+          or p.prorettype in ('trigger'::regtype, 'event_trigger'::regtype))),
+  null, 'authenticated nao executa funcoes internas');
 
 select * from finish();
 rollback;

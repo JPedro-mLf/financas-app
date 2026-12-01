@@ -48,6 +48,13 @@ function autenticada(path: string, render: (page: HTMLElement) => void | Promise
       navigate('/login');
       return;
     }
+    // O banco so entrega dados para sessao com senha + codigo (aal2); sessao
+    // so com senha volta para o login, que pede o codigo.
+    const { data: aal } = await supabase.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (aal?.currentLevel !== 'aal2') {
+      navigate('/login');
+      return;
+    }
     await render(shell(root, path));
   });
 }

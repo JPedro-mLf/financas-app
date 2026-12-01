@@ -64,6 +64,7 @@ select is(pg_temp.estado('e2000000-0000-0000-0000-00000000000b'), 'para_revisar/
 -- Desfazer um encargo automatico apaga o avulso e devolve para revisar.
 set role authenticated;
 set request.jwt.claim.sub = '99999999-9999-9999-9999-999999999999';
+set request.jwt.claims = '{"aal":"aal2"}'; -- sessao com MFA (migration 20261130000001)
 select desfazer_transacao('e2000000-0000-0000-0000-000000000008');
 set role postgres;
 select is((select count(*)::int from avulsos where transacao_banco_id = 'e2000000-0000-0000-0000-000000000008'),
