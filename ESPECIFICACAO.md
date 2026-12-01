@@ -1936,9 +1936,13 @@ descartável criado e apagado no teste: senha errada recusada; só senha → 403
 tabela, view, RPC e gravação; código errado recusado; código certo → aal2 e
 acesso liberado; sem login → nenhuma linha.
 
-**Produção:** as migrations 000009 a 000015 ainda não foram aplicadas lá. Ao
-aplicá-las, usar `db push --include-all` e, no fim, `select
-public.aplicar_guarda_mfa();` (elas recriam funções definer sem a guarda).
+**Produção:** as migrations do motor (000009 a 000015 e 20261201000001-2) ainda
+não foram aplicadas lá e rodam *depois* das travas (ordem diferente do v2).
+`20261201000003_reaplicar_seguranca` fecha a ordem: reaplica a guarda de MFA e
+tira de anon as funções novas. Simulado localmente na ordem da produção (sem
+ela os testes falham; com ela, 199 passam) e conferido com `db push --dry-run
+--include-all` na produção. Rollout: backup completo, `db push --include-all`,
+testes.
 
 ### 14.33 Pagamento de fatura e transferências que contavam em dobro (01/12/2026) [decidido]
 
