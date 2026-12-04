@@ -18,9 +18,9 @@ type CategoriaLinha = { categoria_nome: string; total: number };
 
 // Ordem fixa (nao ciclar): paleta categorica validada p/ modo escuro contra
 // a superficie do app (ver ESPECIFICACAO.md -- skill de dataviz).
-const CORES_CATEGORIA = ['#d95926', '#199e70', '#c98500', '#d55181', '#9085e9'];
+const CORES_CATEGORIA = ['#d95926', '#199e70', '#c98500', '#d55181', '#9085e9', '#2f8fd8', '#7a9a2f', '#b5653a'];
 const COR_OUTRAS = '#6b7280';
-const MAX_CATEGORIAS_VISIVEIS = 5;
+const MAX_CATEGORIAS_VISIVEIS = 8;
 
 export async function renderResumo(page: HTMLElement): Promise<void> {
   page.innerHTML = `<p>Carregando resumo...</p>`;
@@ -36,48 +36,39 @@ export async function renderResumo(page: HTMLElement): Promise<void> {
   // So o card do ciclo (e o saldo acumulado dentro dele) mudam.
   // (As reservas dos itens estimados sairam da tela a pedido do usuario em
   // nov/2026; v_reserva_estimados continua no banco para o Power BI.)
-  const [previsaoRes, alertasRes] = await Promise.all([
+  // O alerta de saldo negativo (v_alertas) saiu da tela em dez/2026: repetia o
+  // horizonte abaixo e custava uma segunda leitura da previsao.
+  // A previsao e lida uma vez, em paralelo com o primeiro mes; a navegacao
+  // entre meses reaproveita o mesmo painel (null = erro na leitura).
+  const painelFixo: Promise<string | null> = Promise.resolve(
     supabase.from('v_previsao').select('ciclo, saldo_projetado, juros_cheque_especial').order('ciclo'),
-    supabase.from('v_alertas').select('ciclo, saldo_projetado').order('ciclo'),
-  ]);
-
-  if (previsaoRes.error || alertasRes.error) {
-    page.innerHTML = `<p class="msg erro">Erro ao carregar o resumo.</p>`;
-    return;
-  }
-
-  const previsao = (previsaoRes.data ?? []) as PrevisaoLinha[];
-  const alertas = (alertasRes.data ?? []) as PrevisaoLinha[];
-
-  const painelFixo = `
-    ${
-      alertas.length > 0
-        ? `<div class="alerta">
-            ${alertas.map((a) => `<p>Saldo negativo previsto em ${rotuloCiclo(a.ciclo)}: ${formatBRL(a.saldo_projetado)}</p>`).join('')}
-          </div>`
-        : ''
-    }
-    <h2>Previsao do horizonte</h2>
-    ${
-      previsao.length === 0
-        ? '<p>Sem previsao ainda -- registre um saldo apurado em Configuracao para comecar a projetar.</p>'
-        : `<ul>${previsao.map((p) => `<li>${rotuloCiclo(p.ciclo)}: ${formatBRL(p.saldo_projetado)}${
-            p.juros_cheque_especial
-              ? ` <span class="msg juros">(inclui ${formatBRL(-p.juros_cheque_especial)} de juros do cheque especial)</span>`
-              : ''
-          }</li>`).join('')}</ul>`
-    }
-  `;
+  ).then(({ data, error }) => {
+    if (error) return null;
+    const previsao = (data ?? []) as PrevisaoLinha[];
+    return `
+      <h2>Previsao do horizonte</h2>
+      ${
+        previsao.length === 0
+          ? '<p>Sem previsao ainda -- registre um saldo apurado em Configuracao para comecar a projetar.</p>'
+          : `<ul>${previsao.map((p) => `<li>${rotuloCiclo(p.ciclo)}: ${formatBRL(p.saldo_projetado)}${
+              p.juros_cheque_especial
+                ? ` <span class="msg juros">(inclui ${formatBRL(-p.juros_cheque_especial)} de juros do cheque especial)</span>`
+                : ''
+            }</li>`).join('')}</ul>`
+      }
+    `;
+  });
 
   await renderCiclo(page, cicloAtual, cicloAtual, painelFixo);
 }
 
-async function renderCiclo(page: HTMLElement, ciclo: string, cicloAtual: string, painelFixo: string): Promise<void> {
+async function renderCiclo(page: HTMLElement, ciclo: string, cicloAtual: string, painelFixo: Promise<string | null>): Promise<void> {
   page.innerHTML = `<p>Carregando resumo...</p>`;
 
-  const [resumoRes, acumuladoRes, categoriasRes, periodo] = await Promise.all([
+  const [painel, resumoRes, acumuladoRes, categoriasRes, periodo] = await Promise.all([
+    painelFixo,
     supabase.from('v_resumo_ciclo').select('*').eq('ciclo', ciclo).maybeSingle(),
-    supabase.from('v_saldo_acumulado').select('saldo_acumulado, juros_cheque_especial').eq('ciclo', ciclo).maybeSingle(),
+    supabase.from('v_saldo_acumulado').select('saldo_acumulado').eq('ciclo', ciclo).maybeSingle(),
     supabase
       .from('v_gastos_por_categoria')
       .select('categoria_nome, total')
@@ -87,15 +78,14 @@ async function renderCiclo(page: HTMLElement, ciclo: string, cicloAtual: string,
     periodoDoCiclo(ciclo),
   ]);
 
-  if (resumoRes.error || acumuladoRes.error || categoriasRes.error) {
+  if (painel === null || resumoRes.error || acumuladoRes.error || categoriasRes.error) {
     page.innerHTML = `<p class="msg erro">Erro ao carregar o resumo.</p>`;
     return;
   }
 
   const resumoTipado = resumoRes.data as ResumoCiclo | null;
-  const acumulado = acumuladoRes.data as { saldo_acumulado: number; juros_cheque_especial: number } | null;
+  const acumulado = acumuladoRes.data as { saldo_acumulado: number } | null;
   const saldoAcumulado = acumulado?.saldo_acumulado;
-  const jurosChequeEspecial = acumulado?.juros_cheque_especial ?? 0;
   const categorias = (categoriasRes.data ?? []) as CategoriaLinha[];
 
   page.innerHTML = `
@@ -111,13 +101,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, cicloAtual: string,
       <p>Previsto: ${formatBRL((resumoTipado?.receitas_previstas ?? 0) - (resumoTipado?.despesas_previstas ?? 0))}</p>
       ${
         saldoAcumulado != null
-          ? `<p class="acumulado"><strong>Saldo acumulado ate aqui: ${formatBRL(saldoAcumulado)}</strong></p>
-             ${
-               jurosChequeEspecial > 0
-                 ? `<p class="msg juros">Juros do cheque especial previstos neste mes: ${formatBRL(-jurosChequeEspecial)}
-                      (o mes anterior terminou negativo; ja descontados do saldo acumulado)</p>`
-                 : ''
-             }`
+          ? `<p class="acumulado"><strong>Saldo acumulado ate aqui: ${formatBRL(saldoAcumulado)}</strong></p>`
           : '<p class="msg">Sem saldo acumulado -- registre um saldo apurado em Configuracao.</p>'
       }
     </section>
@@ -127,7 +111,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, cicloAtual: string,
       ${categorias.length === 0 ? '<p class="msg">Nenhuma despesa neste ciclo.</p>' : renderRankingCategorias(categorias)}
     </section>
 
-    ${painelFixo}
+    ${painel}
   `;
 
   ligarNavMes(page, ciclo, (c) => void renderCiclo(page, c, cicloAtual, painelFixo));

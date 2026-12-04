@@ -1980,3 +1980,22 @@ Migration `20261201000004` (`v_revisadas` ganha `tipo_conta` no fim). Aplicada n
 - Mostra 50 itens por vez ("Mostrar mais"). O modo e a conta ficam guardados
   no aparelho (`localStorage`, com fallback se não houver).
 - Consultas por conta, com o papel do app: 4 a 8 ms no v2.
+
+### 14.35 Resumo e Extrato lentos; Resumo mais enxuto (04/12/2026) [corrigido]
+
+Migration `20261204000001`. Aplicada no v2.
+
+- **Causa:** `v_avulsos` calculava o ciclo de cada lançamento uma vez **para
+  cada categoria** (o planejador escolhia um laço aninhado com as categorias por
+  fora). Com 627 avulsos e 31 categorias, `v_resumo_ciclo` e o Extrato levavam
+  ~5 s, perto do limite de 8 s do app, e às vezes estouravam. Piorou porque o
+  motor cria um avulso a cada confirmação.
+- **Correção:** o ciclo é calculado numa CTE `materialized` (uma vez só) antes
+  do join. Mesmas linhas antes e depois (627 = 627, nenhuma diferença).
+  `v_resumo_ciclo` e `v_fluxo` do mês: 5,1 s → 0,4 s.
+- **Resumo:** sai o quadro laranja de "saldo negativo previsto" (repetia o
+  horizonte e custava uma segunda leitura da previsão, ~1,1 s; `v_alertas`
+  continua no banco). Sai o texto de juros abaixo do saldo acumulado (já aparece
+  no horizonte). O ranking mostra 8 categorias antes de "Outras". A previsão é
+  lida em paralelo com o mês.
+- Ainda ~1,1 s: `v_previsao` e `v_saldo_acumulado` (aceitável por ora).
