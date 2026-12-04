@@ -9,7 +9,11 @@ import { VitePWA } from 'vite-plugin-pwa';
 // um tempo, com aviso, para o app ja instalado nao quebrar: o workflow de deploy
 // builda de novo com VITE_ENDERECO_ANTIGO=1 e BASE_PATH proprio.
 const enderecoAntigo = process.env.VITE_ENDERECO_ANTIGO === '1';
+// Ambiente de testes (ESPECIFICACAO.md 14.40): build do branch `teste` em
+// /financas-app/teste/, apontando para o projeto Supabase de testes.
+const ambienteTeste = process.env.VITE_AMBIENTE === 'teste';
 const basePublicado = process.env.BASE_PATH ?? '/financas-app/';
+const buildSecundario = enderecoAntigo || ambienteTeste;
 
 export default defineConfig(({ command }) => ({
   base: command === 'build' ? basePublicado : '/',
@@ -19,18 +23,19 @@ export default defineConfig(({ command }) => ({
       includeAssets: ['favicon.ico', 'icone.svg', 'apple-touch-icon-180x180.png'],
       workbox: {
         // O service worker do endereco principal (escopo /financas-app/) cobre
-        // tambem /financas-app/v2/; sem isto ele responderia as navegacoes de
-        // /v2/ com o index.html principal.
-        navigateFallbackDenylist: enderecoAntigo ? [] : [/\/v2\//],
+        // tambem /financas-app/v2/ e /financas-app/teste/; sem isto ele
+        // responderia as navegacoes deles com o index.html principal.
+        // Com e sem a barra final (/teste e /teste/).
+        navigateFallbackDenylist: buildSecundario ? [] : [/\/(v2|teste)(\/|$)/],
         // Notificacoes e numero no icone (ESPECIFICACAO.md 14.39).
         importScripts: ['push-sw.js'],
       },
       manifest: {
         // id fixo: o Android/Chrome trata como o mesmo app mesmo se o
         // start_url mudar. O endereco antigo tem id proprio.
-        id: enderecoAntigo ? '/financas-app/v2/' : '/financas-app/',
-        name: 'Financas',
-        short_name: 'Financas',
+        id: ambienteTeste ? '/financas-app/teste/' : enderecoAntigo ? '/financas-app/v2/' : '/financas-app/',
+        name: ambienteTeste ? 'Financas TESTE' : 'Financas',
+        short_name: ambienteTeste ? 'Fin TESTE' : 'Financas',
         description: 'Controle financeiro pessoal',
         lang: 'pt-BR',
         start_url: '.',

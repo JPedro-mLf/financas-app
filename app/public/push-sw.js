@@ -30,11 +30,17 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const alvo = new URL((event.notification.data && event.notification.data.url) || './', self.registration.scope).href;
+  // /teste/ e /v2/ ficam dentro do escopo do app principal, mas sao outros
+  // apps (outro service worker): uma janela deles nao serve.
+  const deOutroApp = (url) => ['teste/', 'v2/'].some((p) => url.startsWith(self.registration.scope + p));
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((janelas) => {
       for (const janela of janelas) {
-        if (janela.url.startsWith(self.registration.scope) && 'focus' in janela) {
-          return janela.navigate(alvo).then((j) => (j || janela).focus());
+        if (janela.url.startsWith(self.registration.scope) && !deOutroApp(janela.url) && 'focus' in janela) {
+          return janela
+            .navigate(alvo)
+            .then((j) => (j || janela).focus())
+            .catch(() => self.clients.openWindow(alvo));
         }
       }
       return self.clients.openWindow(alvo);

@@ -50,3 +50,14 @@ export function rotuloOrigem(origem: string | null | undefined): string {
   if (!origem) return '';
   return ROTULO_ORIGEM[origem] ?? origem;
 }
+
+// Texto vindo do banco (descricoes digitadas ou do extrato) antes de entrar
+// em innerHTML.
+export function esc(texto: string | null | undefined): string {
+  return String(texto ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}

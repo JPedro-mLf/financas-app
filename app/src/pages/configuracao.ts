@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabaseClient';
 import { formatBRL, formatData, rotuloCiclo, todayISO } from '../lib/format';
 import { instalar, situacaoInstalacao } from '../lib/instalar';
 import { ativarNotificacoes, desativarNotificacoes, estadoNotificacoes, testarNotificacao } from '../lib/notificacoes';
+import { montarValoresFixos } from './valoresFixos';
 
 type Config = { dia_fechamento: number; dia_vencimento: number; horizonte_meses: number; taxa_cheque_especial: number };
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa'; ativa: boolean };
@@ -37,6 +38,11 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
 
   page.innerHTML = `
     <h1>Configuracao</h1>
+
+    <section class="cartao" id="cartao-fixos">
+      <h2>Valores fixos</h2>
+      <p class="msg">Carregando...</p>
+    </section>
 
     <section class="cartao">
       <h2>Ciclo</h2>
@@ -143,6 +149,10 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
     // O onAuthStateChange do main.ts leva para o login quando a sessao some.
     await supabase.auth.signOut();
   });
+
+  const cartaoFixos = page.querySelector<HTMLElement>('#cartao-fixos')!;
+  if (cicloAtual) void montarValoresFixos(cartaoFixos, cicloAtual as string, categorias);
+  else cartaoFixos.innerHTML = '<h2>Valores fixos</h2><p class="msg erro">Ciclo atual indisponivel.</p>';
 
   void montarNotificacoes(page);
 

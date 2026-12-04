@@ -519,3 +519,162 @@ button:disabled {
   color: inherit;
   text-decoration: underline;
 }
+
+/* Topo com a engrenagem da Configuracao (ESPECIFICACAO.md 14.40). */
+.topo-app {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0.35rem 0.6rem 0 1rem;
+}
+
+.topo-nome {
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--cor-texto-fraco);
+}
+
+.engrenagem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border-radius: 999px;
+  color: var(--cor-texto-fraco);
+}
+
+.engrenagem.active {
+  color: var(--cor-acento);
+  background: var(--cor-superficie);
+}
+
+.page {
+  padding-top: 0.25rem;
+}
+
+/* Aba Parcelamentos e Valores fixos. */
+.topo-pagina {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+.topo-pagina h1 {
+  margin: 0;
+}
+
+.topo-pagina button {
+  padding: 0.45rem 0.9rem;
+}
+
+.resumo-parc p {
+  margin: 0.2rem 0;
+}
+
+.busca {
+  width: 100%;
+  margin-bottom: 0.75rem;
+}
+
+.lista-parc,
+.lista-fixos {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lista-parc .msg,
+.lista-fixos .msg {
+  margin: 0.2rem 0;
+  font-size: 0.82rem;
+}
+
+.lista-fixos li {
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--cor-borda);
+}
+
+.lista-fixos li:last-child {
+  border-bottom: 0;
+}
+
+.linha-topo span:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  margin-right: 0.5rem;
+}
+
+.area-edicao {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.area-edicao > .btn-secundario {
+  align-self: flex-start;
+  padding: 0.35rem 0.8rem;
+  font-size: 0.85rem;
+}
+
+.subtitulo {
+  font-size: 0.85rem;
+  margin: 1rem 0 0.25rem;
+  color: var(--cor-texto-fraco);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.msg.aviso {
+  color: var(--cor-alerta);
+}
+
+.btn-perigo {
+  background: transparent;
+  border: 1px solid var(--cor-erro);
+  color: var(--cor-erro);
+  font-weight: 500;
+}
+
+details.encerrar,
+details.encerrados {
+  margin-top: 0.5rem;
+}
+
+details.encerrar summary,
+details.encerrados summary {
+  cursor: pointer;
+  color: var(--cor-texto-fraco);
+  font-size: 0.85rem;
+  padding: 0.35rem 0;
+}
+
+details.encerrar[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+#btn-novo-fixo {
+  margin-top: 0.75rem;
+  width: 100%;
+}
+
+.linha-check {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+
+.linha-check input {
+  margin-top: 0.15rem;
+}
+
+.faixa-teste {
+  background: #b388ff;
+  color: #14072b;
+}
