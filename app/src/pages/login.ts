@@ -83,10 +83,19 @@ export async function renderLogin(root: HTMLElement): Promise<void> {
     const dados = new FormData(mfaForm);
     const codigo = String(dados.get('codigo'));
 
+    // listFactors consulta o servidor; se essa chamada falhar (rede, pagina
+    // recarregada pela atualizacao do app), usa os fatores que vieram com a
+    // propria sessao. A mensagem mostra o erro real em vez de "sem fator".
     const { data: factors, error: factorsError } = await supabase.auth.mfa.listFactors();
-    const factorId = factors?.totp?.[0]?.id;
-    if (factorsError || !factorId) {
-      mfaErro.textContent = 'Nenhum fator de MFA encontrado para esta conta.';
+    let factorId = factors?.totp?.[0]?.id;
+    if (!factorId) {
+      const { data: sessao } = await supabase.auth.getSession();
+      factorId = sessao.session?.user.factors?.find((f) => f.factor_type === 'totp' && f.status === 'verified')?.id;
+    }
+    if (!factorId) {
+      mfaErro.textContent = factorsError
+        ? `Nao foi possivel consultar o MFA (${factorsError.message}). Toque em "Entrar com outra conta" e entre de novo.`
+        : 'Nenhum fator de MFA encontrado para esta conta.';
       mfaErro.hidden = false;
       return;
     }
