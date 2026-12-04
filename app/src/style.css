@@ -504,3 +504,18 @@ button:disabled {
   width: 100%;
   margin-top: 0.75rem;
 }
+
+/* App instalado (ESPECIFICACAO.md 14.38): com viewport-fit=cover, respeita o
+   entalhe/relogio no topo e a barra de gestos embaixo (iPhone e Android). */
+#app {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.tabbar {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.faixa-ambiente a {
+  color: inherit;
+  text-decoration: underline;
+}

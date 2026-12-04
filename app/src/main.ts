@@ -10,23 +10,25 @@ import { renderResumo } from './pages/resumo';
 import { renderConfiguracao } from './pages/configuracao';
 import { renderTransacoes } from './pages/transacoes';
 import { renderRevisar } from './pages/revisar';
+import { escutarInstalacao } from './lib/instalar';
 
-// Build do projeto-copia (ESPECIFICACAO.md 14.18): faixa fixa em todas as
-// telas, inclusive o login, para nunca confundir com o app de producao.
-if (import.meta.env.VITE_AMBIENTE === 'v2') {
-  document.body.insertAdjacentHTML('afterbegin', '<div class="faixa-ambiente">v2 · teste da integracao bancaria</div>');
+escutarInstalacao();
+
+// Endereco antigo (/financas-app/v2/, ESPECIFICACAO.md 14.38): o mesmo app,
+// com aviso para instalar pelo endereco principal. Sai depois da transicao.
+if (import.meta.env.VITE_ENDERECO_ANTIGO === '1') {
+  document.body.insertAdjacentHTML(
+    'afterbegin',
+    '<div class="faixa-ambiente">Endereco antigo · <a href="../">abra e instale pelo endereco principal</a></div>',
+  );
 }
-
-// A aba Revisar (integracao bancaria, ESPECIFICACAO.md 14.11) so existe no build
-// v2 por enquanto: a producao ainda nao tem as tabelas da integracao.
-const EH_V2 = import.meta.env.VITE_AMBIENTE === 'v2';
 
 const ABAS = [
   { path: '/', label: 'Lancar' },
   { path: '/parcelamento', label: 'Parcelar' },
   { path: '/ciclo', label: 'Ciclo' },
   { path: '/transacoes', label: 'Extrato' },
-  ...(EH_V2 ? [{ path: '/revisar', label: 'Revisar' }] : []),
+  { path: '/revisar', label: 'Revisar' },
   { path: '/resumo', label: 'Resumo' },
   { path: '/config', label: 'Config' },
 ];
@@ -66,7 +68,7 @@ autenticada('/ciclo', renderCicloAtual);
 autenticada('/transacoes', renderTransacoes);
 autenticada('/resumo', renderResumo);
 autenticada('/config', renderConfiguracao);
-if (EH_V2) autenticada('/revisar', renderRevisar);
+autenticada('/revisar', renderRevisar);
 
 const appRoot = document.querySelector<HTMLDivElement>('#app')!;
 startRouter(appRoot);

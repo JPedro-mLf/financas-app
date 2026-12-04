@@ -1999,3 +1999,48 @@ Migration `20261204000001`. Aplicada no v2.
   no horizonte). O ranking mostra 8 categorias antes de "Outras". A previsão é
   lida em paralelo com o mês.
 - Ainda ~1,1 s: `v_previsao` e `v_saldo_acumulado` (aceitável por ora).
+
+### 14.36 IOF do BB e depósitos em dinheiro (04/12/2026) [decidido]
+
+Migration `20261204000002`, teste `17_iof_e_depositos.sql`. Aplicada no v2.
+
+- **IOF do rotativo do cartão BB:** vem com `tipo_pagamento = INSTALLMENT` e
+  caía na revisão de parcelas. `eh_parcelada` agora ignora `TARIFA`, e o IOF cai
+  em juros e tarifas.
+- **"COBRANCA I.O.F. SALDO DEVEDOR"** (conta BB) entra na regra de juros e tarifas.
+- **Depósito em dinheiro é sempre receita** (decisão do usuário). Sem lançamento
+  que case, o motor confirma como receita na última categoria que o usuário
+  usou para depósito (ou "Depositos em dinheiro"). Com um lançamento igual, liga
+  a ele; com um parecido, fica como sugestão.
+- Resultado no v2: 29 depósitos (R$ 4.800) e 49 IOF/tarifas confirmados.
+- **Inter** saiu do painel de conexões (`conexoes_pluggy`) depois da troca pelo
+  BB. Contas e transações do Inter continuam no banco.
+
+### 14.37 Transferências do próprio CPF sem par não contam (04/12/2026) [decidido]
+
+Migration `20261204000003`, teste `18_transferencias_proprias_nao_contam.sql`.
+
+- Opção A do usuário: dinheiro guardado em conta sua não conectada (caixinha,
+  investimento) continua sendo seu. Ir e voltar não muda o saldo. Antes, a saída
+  podia ser ignorada (botão), mas a entrada contava como receita e inflava o saldo.
+- `conta_antes_de_revisar` não conta mais a entrada do próprio CPF.
+- Motor, passo 0x: transferência do próprio CPF sem par há mais de 3 dias (o
+  outro lado pode chegar na sincronização seguinte) é ignorada sozinha, nos dois
+  sentidos. Desfazer devolve para revisão e bloqueia o automático dela.
+
+### 14.38 v2 oficial e app instalável (04/12/2026) [decidido]
+
+- **O v2 virou o app oficial.** O endereço principal (`/financas-app/`) usa o
+  projeto Supabase da integração (antigo v2), com a aba Revisar e sem a faixa
+  de teste. `/financas-app/v2/` continua publicado por um tempo, com o mesmo
+  app e um aviso para instalar pelo endereço principal.
+- **Produção antiga encerrada:** backup final completo
+  (`financas-backups/2026-12-04_producao_BACKUP_FINAL_encerramento`: schema,
+  dados e papéis). O projeto não foi apagado; sai do keepalive e pode pausar.
+  As migrations pendentes da produção (14.32/14.33) deixam de valer.
+- **PWA:** ícone próprio (`public/icone.svg`, gerado em PNG 64/192/512,
+  maskable 512 e apple-touch-icon 180 por `pwa-assets.config.ts`); manifesto
+  com `id`, `scope`, `lang`, orientação retrato e atalhos (Lançar, Revisar,
+  Resumo); metatags do iPhone; margens de área segura (entalhe e barra de
+  gestos). Config ganhou "Instalar o app": botão no Android (evento
+  `beforeinstallprompt`) e passo a passo do Safari no iPhone.

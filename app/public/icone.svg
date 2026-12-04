@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Icone do app (PWA). Desenho dentro da zona segura do icone "maskable"
+       (circulo central de 80%), para nao ser cortado no Android. -->
+  <rect width="512" height="512" rx="112" fill="#0f1115"/>
+  <rect x="136" y="276" width="56" height="100" rx="14" fill="#2f8fd8"/>
+  <rect x="228" y="216" width="56" height="160" rx="14" fill="#199e70"/>
+  <rect x="320" y="160" width="56" height="216" rx="14" fill="#5ad19a"/>
+  <path d="M140 232 L232 172 L284 190 L370 124" fill="none" stroke="#f4b860" stroke-width="18"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="370" cy="124" r="17" fill="#f4b860"/>
+</svg>

@@ -4,10 +4,11 @@ import { VitePWA } from 'vite-plugin-pwa';
 // GitHub Pages serve o projeto num subcaminho (https://<usuario>.github.io/financas-app/),
 // entao o build precisa desse base -- mas o dev server local continua na raiz.
 //
-// O mesmo codigo tambem e publicado em /financas-app/v2/, apontando para o
-// projeto Supabase da integracao Open Finance (ESPECIFICACAO.md 14.18): o
-// workflow de deploy builda de novo com VITE_AMBIENTE=v2 e BASE_PATH proprio.
-const ehV2 = process.env.VITE_AMBIENTE === 'v2';
+// Desde dez/2026 o app oficial e o antigo "v2" (integracao Open Finance,
+// ESPECIFICACAO.md 14.38). O endereco /financas-app/v2/ continua publicado por
+// um tempo, com aviso, para o app ja instalado nao quebrar: o workflow de deploy
+// builda de novo com VITE_ENDERECO_ANTIGO=1 e BASE_PATH proprio.
+const enderecoAntigo = process.env.VITE_ENDERECO_ANTIGO === '1';
 const basePublicado = process.env.BASE_PATH ?? '/financas-app/';
 
 export default defineConfig(({ command }) => ({
@@ -15,22 +16,39 @@ export default defineConfig(({ command }) => ({
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
+      includeAssets: ['favicon.ico', 'icone.svg', 'apple-touch-icon-180x180.png'],
       workbox: {
-        // O service worker de producao (escopo /financas-app/) cobre tambem
-        // /financas-app/v2/; sem isto ele responderia as navegacoes do v2 com
-        // o index.html de producao.
-        navigateFallbackDenylist: ehV2 ? [] : [/\/v2\//],
+        // O service worker do endereco principal (escopo /financas-app/) cobre
+        // tambem /financas-app/v2/; sem isto ele responderia as navegacoes de
+        // /v2/ com o index.html principal.
+        navigateFallbackDenylist: enderecoAntigo ? [] : [/\/v2\//],
       },
       manifest: {
-        name: ehV2 ? 'Financas v2 (teste)' : 'Financas',
-        short_name: ehV2 ? 'Financas v2' : 'Financas',
+        // id fixo: o Android/Chrome trata como o mesmo app mesmo se o
+        // start_url mudar. O endereco antigo tem id proprio.
+        id: enderecoAntigo ? '/financas-app/v2/' : '/financas-app/',
+        name: 'Financas',
+        short_name: 'Financas',
         description: 'Controle financeiro pessoal',
+        lang: 'pt-BR',
         start_url: '.',
+        scope: '.',
         display: 'standalone',
+        orientation: 'portrait',
         background_color: '#0f1115',
         theme_color: '#0f1115',
+        categories: ['finance', 'productivity'],
         icons: [
-          { src: 'favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any' },
+          { src: 'pwa-64x64.png', sizes: '64x64', type: 'image/png' },
+          { src: 'pwa-192x192.png', sizes: '192x192', type: 'image/png' },
+          { src: 'pwa-512x512.png', sizes: '512x512', type: 'image/png' },
+          { src: 'maskable-icon-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+        ],
+        // Atalhos ao segurar o icone (Android).
+        shortcuts: [
+          { name: 'Lancar', short_name: 'Lancar', url: './#/', icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }] },
+          { name: 'Revisar', short_name: 'Revisar', url: './#/revisar', icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }] },
+          { name: 'Resumo', short_name: 'Resumo', url: './#/resumo', icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }] },
         ],
       },
     }),

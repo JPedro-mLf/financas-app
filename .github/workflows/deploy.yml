@@ -33,21 +33,24 @@ jobs:
         working-directory: app
         run: npm ci
 
+      # Desde dez/2026 o app oficial usa o projeto Supabase da integracao Open
+      # Finance (o antigo "v2", ESPECIFICACAO.md 14.38). O projeto antigo de
+      # producao foi encerrado, com backup final.
       - name: Build
         working-directory: app
         run: npm run build
         env:
-          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL_V2 }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY_V2 }}
 
-      # Mesmo codigo, publicado em /financas-app/v2/ e apontando para o
-      # projeto-copia da integracao Open Finance (ESPECIFICACAO.md 14.18).
-      # Builda depois do de producao, dentro de dist/v2.
-      - name: Build v2
+      # Endereco antigo /financas-app/v2/: o mesmo app, com aviso para instalar
+      # pelo endereco principal, para o app ja instalado nao quebrar. Sai
+      # depois da transicao.
+      - name: Build endereco antigo (v2)
         working-directory: app
         run: npx vite build --outDir dist/v2 --emptyOutDir
         env:
-          VITE_AMBIENTE: v2
+          VITE_ENDERECO_ANTIGO: "1"
           BASE_PATH: /financas-app/v2/
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL_V2 }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY_V2 }}

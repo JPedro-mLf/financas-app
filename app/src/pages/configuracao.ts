@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabaseClient';
 import { formatBRL, formatData, rotuloCiclo, todayISO } from '../lib/format';
+import { instalar, situacaoInstalacao } from '../lib/instalar';
 
 type Config = { dia_fechamento: number; dia_vencimento: number; horizonte_meses: number; taxa_cheque_especial: number };
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa'; ativa: boolean };
@@ -113,6 +114,11 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
       <div id="mfa-enroll-area"></div>
     </section>
 
+    <section class="cartao" id="cartao-instalar">
+      <h2>Instalar o app</h2>
+      ${renderInstalar()}
+    </section>
+
     <section class="cartao">
       <h2>Sessao</h2>
       <p class="msg">Para entrar de novo sera preciso a senha e o codigo do autenticador.</p>
@@ -131,6 +137,28 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
     // O onAuthStateChange do main.ts leva para o login quando a sessao some.
     await supabase.auth.signOut();
   });
+
+  page.querySelector<HTMLButtonElement>('#btn-instalar')?.addEventListener('click', async () => {
+    await instalar();
+    page.querySelector('#cartao-instalar')!.innerHTML = `<h2>Instalar o app</h2>${renderInstalar()}`;
+  });
+}
+
+// ESPECIFICACAO.md 14.38: botao no Android; passo a passo no iPhone.
+function renderInstalar(): string {
+  switch (situacaoInstalacao()) {
+    case 'instalado':
+      return '<p class="msg sucesso">App instalado neste aparelho.</p>';
+    case 'pode_instalar':
+      return `<p class="msg">Coloca o app na tela inicial, em tela cheia, como um aplicativo.</p>
+        <button id="btn-instalar" type="button">Instalar app</button>`;
+    case 'ios':
+      return `<p class="msg">No iPhone, pelo Safari: toque em <strong>Compartilhar</strong>
+        (o quadrado com a seta) e depois em <strong>Adicionar a Tela de Inicio</strong>.</p>`;
+    default:
+      return `<p class="msg">Abra o menu do navegador e escolha <strong>Instalar app</strong>
+        ou <strong>Adicionar a tela inicial</strong>.</p>`;
+  }
 }
 
 function wireConfigForm(page: HTMLElement, userId: string | undefined): void {
