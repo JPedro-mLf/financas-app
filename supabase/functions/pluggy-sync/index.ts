@@ -14,13 +14,56 @@
 //   - Escreve direto no Postgres (SUPABASE_DB_URL, injetada pelo runtime), sem
 //     depender das chaves da API.
 //
-// Corpo (opcional): { "dias": 14, "simular": false }
-//   dias    -- janela relida por conta (1..400). Diario: 14; importacao: 365.
-//   simular -- conta o que seria gravado, sem gravar nada (Portao G).
+// Corpo (opcional): { "dias": 14, "simular": false, "testar_push": false }
+//   dias        -- janela relida por conta (1..400). Diario: 14; importacao: 365.
+//   simular     -- conta o que seria gravado, sem gravar nada (Portao G).
+//   testar_push -- so envia uma notificacao de teste aos aparelhos inscritos.
 
 import postgres from 'npm:postgres@3.4.5';
+import webpush from 'npm:web-push@3.6.7';
 
 const API = 'https://api.pluggy.ai';
+
+// Notificacao Web Push para os aparelhos inscritos (ESPECIFICACAO.md 14.39).
+// O conteudo e cifrado ponta a ponta para o aparelho (o servico de push do
+// Google/Apple nao le). Inscricao vencida (404/410) e apagada. Sem as chaves
+// VAPID nos secrets, nao faz nada. Retorna so contagens.
+async function notificar(
+  sql: postgres.Sql,
+  uid: string,
+  conteudo: { titulo: string; corpo: string; url: string; pendentes?: number },
+): Promise<Record<string, number>> {
+  const publica = Deno.env.get('VAPID_PUBLIC_KEY');
+  const privada = Deno.env.get('VAPID_PRIVATE_KEY');
+  const assunto = Deno.env.get('VAPID_SUBJECT');
+  if (!publica || !privada || !assunto) return { aparelhos: 0, enviadas: 0, falhas: 0, removidas: 0 };
+  webpush.setVapidDetails(assunto, publica, privada);
+
+  const inscricoes = await sql`select id, endpoint, p256dh, auth from inscricoes_push where user_id = ${uid}`;
+  let enviadas = 0;
+  let falhas = 0;
+  let removidas = 0;
+  for (const i of inscricoes) {
+    try {
+      await webpush.sendNotification(
+        { endpoint: i.endpoint, keys: { p256dh: i.p256dh, auth: i.auth } },
+        JSON.stringify(conteudo),
+        { TTL: 12 * 3600, urgency: 'normal' },
+      );
+      enviadas++;
+    } catch (e) {
+      const status = (e as { statusCode?: number }).statusCode;
+      if (status === 404 || status === 410) {
+        await sql`delete from inscricoes_push where id = ${i.id}`;
+        removidas++;
+      } else {
+        falhas++;
+        console.error(`push falhou: ${status ?? 'sem status'}`);
+      }
+    }
+  }
+  return { aparelhos: inscricoes.length, enviadas, falhas, removidas };
+}
 
 type TransacaoPluggy = {
   id: string;
@@ -122,6 +165,19 @@ Deno.serve(async (req) => {
   const resumo: Record<string, unknown>[] = [];
 
   try {
+    // Modo teste das notificacoes (14.39): so envia, sem ler a Pluggy.
+    if (corpo.testar_push === true) {
+      const push = await notificar(sql, uid, {
+        titulo: 'Financas',
+        corpo: 'Teste: as notificacoes da sincronizacao estao funcionando.',
+        url: './#/revisar',
+      });
+      return Response.json({ testar_push: true, push });
+    }
+
+    // Marca o inicio no relogio do banco: o que for criado daqui em diante e "novo".
+    const [{ inicio }] = await sql`select now() as inicio`;
+
     const auth = await fetch(`${API}/auth`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -281,7 +337,24 @@ Deno.serve(async (req) => {
     if (!simular) {
       casadas = (await sql`select casar_transacoes_bancarias(${uid}) as n`)[0].n;
     }
-    const corpoResposta = { simular, dias, desde, itens: resumo, casadas_automaticamente: casadas };
+    // Notificacao (14.39): so se entrou algo novo na fila de revisao. So
+    // contagens no conteudo -- nunca valores ou descricoes.
+    let push: Record<string, number> | null = null;
+    if (!simular) {
+      const [{ novas_revisar, pendentes }] = await sql`
+        select (select count(*)::int from v_para_revisar v join transacoes_bancarias t on t.id = v.id
+                 where v.user_id = ${uid} and t.criada_em >= ${inicio}) as novas_revisar,
+               coalesce((select itens_para_revisar::int from v_resumo_banco where user_id = ${uid}), 0) as pendentes`;
+      if (novas_revisar > 0) {
+        push = await notificar(sql, uid, {
+          titulo: 'Financas',
+          corpo: `${novas_revisar} ${novas_revisar === 1 ? 'transacao nova' : 'transacoes novas'} para revisar · ${pendentes} na fila`,
+          url: './#/revisar',
+          pendentes,
+        });
+      }
+    }
+    const corpoResposta = { simular, dias, desde, itens: resumo, casadas_automaticamente: casadas, push };
     console.log(JSON.stringify(corpoResposta));
     return Response.json(corpoResposta, { status: resumo.some((r) => r.erro) ? 207 : 200 });
   } catch (e) {

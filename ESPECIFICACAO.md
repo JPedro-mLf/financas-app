@@ -2044,3 +2044,27 @@ Migration `20261204000003`, teste `18_transferencias_proprias_nao_contam.sql`.
   Resumo); metatags do iPhone; margens de área segura (entalhe e barra de
   gestos). Config ganhou "Instalar o app": botão no Android (evento
   `beforeinstallprompt`) e passo a passo do Safari no iPhone.
+
+### 14.39 Notificação após a sincronização e número no ícone (05/12/2026) [decidido]
+
+Migration `20261205000001` (`inscricoes_push`), teste `19_notificacoes_push.sql`.
+
+- **Config → Notificações:** ativar, testar (notificação local) e desativar. O
+  aparelho se inscreve no serviço de push do navegador (Google no Android, Apple
+  no iPhone), e a inscrição fica em `inscricoes_push` (RLS do dono + trava de MFA).
+  No iPhone só funciona com o app instalado na tela de início (iOS 16.4+).
+- **Envio:** a Edge Function `pluggy-sync`, depois do motor, conta o que entrou
+  na fila de revisão nesta execução. Se for mais que zero, manda "N transações
+  novas para revisar · M na fila" para cada aparelho inscrito (Web Push com
+  VAPID, conteúdo cifrado para o aparelho, TTL 12 h). **Só contagens**, nunca
+  valores ou descrições. Inscrição vencida (404/410) é apagada.
+- **Chaves VAPID:** a pública fica no app (`src/lib/notificacoes.ts`); a privada
+  só em `%USERPROFILE%\.financas\pluggy.env` e nos secrets da função
+  (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` = endereço do app).
+- **Teste do envio:** `pluggy-sync` com `{"testar_push": true}` (mesmo segredo
+  da sincronização) só envia uma notificação de teste, sem ler a Pluggy.
+- **Número no ícone:** o Revisar atualiza o número de pendências, e a
+  notificação também. Onde aparece: iPhone com o app instalado e computador
+  (Badging API). No Android o número ou ponto no ícone vem da própria
+  notificação (o Chrome Android não tem a Badging API).
+- Tocar na notificação abre o app direto no Revisar.

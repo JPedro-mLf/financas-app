@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabaseClient';
 import { formatBRL, formatData, rotuloCiclo, rotuloMeio, rotuloPeriodo, todayISO } from '../lib/format';
 import { periodoDoCiclo } from '../lib/ciclo';
 import { htmlNavMes, ligarNavMes } from '../lib/navMes';
+import { atualizarIcone } from '../lib/notificacoes';
 
 // Tela "Para revisar" (ESPECIFICACAO.md 14.11). So exibe e chama RPCs: quem
 // decide o que conta no saldo, o ciclo e os candidatos e o banco
@@ -239,6 +240,7 @@ async function renderEscopo(page: HTMLElement, escopo: Escopo, filtro: Filtro, l
     valor_fora_do_saldo: number;
     saidas_proprias_sem_par: number;
   } | null;
+  atualizarIcone(resumo?.itens_para_revisar ?? 0);
   const todos = (itensRes.data ?? []) as ItemRevisar[];
   const categorias = (categoriasRes.data ?? []) as Categoria[];
   const parceladas = (parceladasRes.data ?? []) as ItemParcelado[];

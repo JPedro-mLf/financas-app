@@ -1,6 +1,7 @@
 import { supabase } from '../lib/supabaseClient';
 import { formatBRL, formatData, rotuloCiclo, todayISO } from '../lib/format';
 import { instalar, situacaoInstalacao } from '../lib/instalar';
+import { ativarNotificacoes, desativarNotificacoes, estadoNotificacoes, testarNotificacao } from '../lib/notificacoes';
 
 type Config = { dia_fechamento: number; dia_vencimento: number; horizonte_meses: number; taxa_cheque_especial: number };
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa'; ativa: boolean };
@@ -114,6 +115,11 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
       <div id="mfa-enroll-area"></div>
     </section>
 
+    <section class="cartao" id="cartao-notificacoes">
+      <h2>Notificacoes</h2>
+      <p class="msg">Carregando...</p>
+    </section>
+
     <section class="cartao" id="cartao-instalar">
       <h2>Instalar o app</h2>
       ${renderInstalar()}
@@ -138,9 +144,58 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
     await supabase.auth.signOut();
   });
 
+  void montarNotificacoes(page);
+
   page.querySelector<HTMLButtonElement>('#btn-instalar')?.addEventListener('click', async () => {
     await instalar();
     page.querySelector('#cartao-instalar')!.innerHTML = `<h2>Instalar o app</h2>${renderInstalar()}`;
+  });
+}
+
+// ESPECIFICACAO.md 14.39: aviso depois de cada sincronizacao com transacoes
+// novas para revisar (so contagens), e numero no icone.
+async function montarNotificacoes(page: HTMLElement): Promise<void> {
+  const cartao = page.querySelector<HTMLElement>('#cartao-notificacoes');
+  if (!cartao) return;
+  const estado = await estadoNotificacoes();
+  const corpo =
+    estado === 'sem_suporte'
+      ? situacaoInstalacao() === 'ios'
+        ? '<p class="msg">No iPhone, as notificacoes funcionam com o app instalado na tela de inicio (veja "Instalar o app" abaixo). Depois, abra por ele e volte aqui.</p>'
+        : '<p class="msg">Este navegador nao recebe notificacoes.</p>'
+      : estado === 'negada'
+        ? '<p class="msg">As notificacoes estao bloqueadas para este app. Libere nas configuracoes do celular (Apps &gt; Financas &gt; Notificacoes) e volte aqui.</p>'
+        : estado === 'ativa'
+          ? `<p class="msg sucesso">Ativas neste aparelho. Voce recebe um aviso quando a sincronizacao (manha e noite) trouxer transacoes novas para revisar.</p>
+             <div class="linha-controles">
+               <button type="button" class="btn-secundario" id="btn-testar-notif">Testar</button>
+               <button type="button" class="btn-secundario" id="btn-desativar-notif">Desativar</button>
+             </div>`
+          : `<p class="msg">Receba um aviso quando a sincronizacao trouxer transacoes novas para revisar. O aviso so mostra quantidades, nunca valores.</p>
+             <button type="button" id="btn-ativar-notif">Ativar notificacoes</button>`;
+  cartao.innerHTML = `<h2>Notificacoes</h2>${corpo}<p class="msg erro" id="msg-notif" hidden></p>`;
+
+  const erro = (texto: string) => {
+    const p = cartao.querySelector<HTMLParagraphElement>('#msg-notif')!;
+    p.textContent = texto;
+    p.hidden = false;
+  };
+  cartao.querySelector<HTMLButtonElement>('#btn-ativar-notif')?.addEventListener('click', async (e) => {
+    (e.currentTarget as HTMLButtonElement).disabled = true;
+    const falha = await ativarNotificacoes();
+    if (falha) {
+      erro(falha);
+      (e.currentTarget as HTMLButtonElement).disabled = false;
+      return;
+    }
+    await montarNotificacoes(page);
+  });
+  cartao.querySelector<HTMLButtonElement>('#btn-desativar-notif')?.addEventListener('click', async () => {
+    await desativarNotificacoes();
+    await montarNotificacoes(page);
+  });
+  cartao.querySelector<HTMLButtonElement>('#btn-testar-notif')?.addEventListener('click', () => {
+    void testarNotificacao().catch((x: Error) => erro(`Erro: ${x.message}`));
   });
 }
 

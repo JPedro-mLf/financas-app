@@ -22,6 +22,8 @@ export default defineConfig(({ command }) => ({
         // tambem /financas-app/v2/; sem isto ele responderia as navegacoes de
         // /v2/ com o index.html principal.
         navigateFallbackDenylist: enderecoAntigo ? [] : [/\/v2\//],
+        // Notificacoes e numero no icone (ESPECIFICACAO.md 14.39).
+        importScripts: ['push-sw.js'],
       },
       manifest: {
         // id fixo: o Android/Chrome trata como o mesmo app mesmo se o
