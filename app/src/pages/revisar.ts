@@ -387,12 +387,9 @@ function contar(itens: ItemRevisar[], f: Filtro): number {
 
 function rotuloSituacao(i: ItemRevisar): string {
   if (i.candidatos.length > 0) return '<span class="selo selo-sugestao">sugestao</span>';
-  // Entrada do proprio CPF que sobrou sem par: veio de conta nao conectada (ex. BB).
-  if (i.conta_no_saldo && i.transferencia_propria) {
-    return '<span class="selo selo-saldo">de conta sua nao conectada -- ja conta</span>';
-  }
   if (i.conta_no_saldo) return '<span class="selo selo-saldo">ja conta no saldo</span>';
-  if (i.transferencia_propria) return '<span class="selo">para conta sua nao conectada?</span>';
+  // Do proprio CPF sem par (14.37): nao conta; o motor espera 3 dias pelo par.
+  if (i.transferencia_propria) return '<span class="selo">transferencia sua: aguardando o par (nao conta)</span>';
   return '<span class="selo">fora do saldo</span>';
 }
 

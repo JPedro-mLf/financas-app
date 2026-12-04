@@ -34,8 +34,8 @@ select is(pg_temp.estado('f6000000-0000-0000-0000-000000000002'), 'vinculada/int
   'entrada do proprio CPF deixa de contar como receita');
 select is(pg_temp.estado('f6000000-0000-0000-0000-000000000003'), 'para_revisar/',
   'Pix para terceiro de mesmo valor nao vira transferencia');
-select is(pg_temp.estado('f6000000-0000-0000-0000-000000000004'), 'para_revisar/',
-  'entrada do proprio CPF sem par continua para revisar');
+select is(pg_temp.estado('f6000000-0000-0000-0000-000000000004'), 'ignorada/',
+  'entrada do proprio CPF sem par, antiga, nao conta (14.37)');
 
 select * from finish();
 rollback;

@@ -244,8 +244,8 @@ select casar_transacoes_bancarias('66666666-6666-6666-6666-666666666666');
 select is(pg_temp.estado('b0000000-0000-0000-0000-000000000019'), 'vinculada/interna',
   'saida para si com entrada igual em outra conta conectada: transferencia interna');
 select is(pg_temp.estado('b0000000-0000-0000-0000-000000000020'), 'vinculada/interna', '...as duas pontas do par');
-select is(pg_temp.total('2030-04-01'), (select v from total_antes) + 500 - 12.34,
-  'interna nao conta; entrada do proprio CPF sem par (conta nao conectada, ex. BB) conta; juros contam');
+select is(pg_temp.total('2030-04-01'), (select v from total_antes) - 12.34,
+  'interna nao conta; entrada do proprio CPF sem par nao conta (14.37); juros contam');
 select is((select conta_no_saldo from v_para_revisar where id = 'b0000000-0000-0000-0000-000000000014'), false,
   'saida para si sem par fica para revisar, fora do saldo');
 set role authenticated;
