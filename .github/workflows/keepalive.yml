@@ -4,9 +4,9 @@ name: Supabase keepalive
 # secao 3). Essa consulta leve, todo dia, mantem o projeto ativo -- sem login
 # nao ve nenhuma linha (RLS), mas isso ja conta como atividade no banco.
 #
-# Desde dez/2026 so o projeto oficial (o antigo "v2", ESPECIFICACAO.md 14.38) e
-# mantido ativo. O projeto antigo de producao foi encerrado com backup final e
-# pode pausar; os dados dele continuam no backup.
+# Projetos mantidos ativos: o oficial (o antigo "v2", ESPECIFICACAO.md 14.38) e
+# o de testes (o antigo projeto de producao, que virou ambiente de testes com
+# copia dos dados do oficial, ESPECIFICACAO.md 14.40).
 
 on:
   schedule:
@@ -29,4 +29,17 @@ jobs:
           fi
           curl -sf -X GET "$URL_V2/rest/v1/categorias?select=id&limit=1" \
             -H "apikey: $KEY_V2" \
+            -o /dev/null
+
+      - name: Ping projeto de testes
+        env:
+          URL_TESTE: ${{ secrets.SUPABASE_URL }}
+          KEY_TESTE: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$URL_TESTE" ] || [ -z "$KEY_TESTE" ]; then
+            echo "Secrets do projeto de testes nao cadastrados; pulando."
+            exit 0
+          fi
+          curl -sf -X GET "$URL_TESTE/rest/v1/categorias?select=id&limit=1" \
+            -H "apikey: $KEY_TESTE" \
             -o /dev/null

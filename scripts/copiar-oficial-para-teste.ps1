@@ -1,0 +1,102 @@
+﻿<#
+Recria o ambiente de testes como copia do app oficial (ESPECIFICACAO.md 14.40).
+
+  1. Backup (so dados) do projeto de testes atual.
+  2. Dump do oficial: o usuario (auth.users, identities, mfa_factors -- sem
+     sessoes nem tokens) e todos os dados do schema public, menos as
+     inscricoes de notificacao (o teste nao manda push para o celular).
+  3. db reset no projeto de testes: apaga tudo e aplica as migrations DESTE
+     repositorio (inclusive as que ainda estao so em teste).
+  4. Restaura o dump numa unica transacao e compara as contagens.
+
+Projetos: o de testes e o ligado a este repositorio (supabase/.temp); o
+oficial e o ligado a %USERPROFILE%\.financas\v2. O script recusa rodar se os
+dois forem o mesmo projeto. Os arquivos com dados ficam em
+%USERPROFILE%\.financas\copia e no backup -- nunca dentro do repositorio, que e
+publico. Nada de dado financeiro e impresso: so contagens.
+
+Uso (na raiz do repositorio):
+  powershell -ExecutionPolicy Bypass -File scripts\copiar-oficial-para-teste.ps1 -Confirmar
+#>
+param([switch]$Confirmar)
+
+$ErrorActionPreference = 'Stop'
+# A CLI aceita o alvo tambem por variaveis de ambiente; com elas definidas, o
+# "linked" poderia ser outro projeto que nao o conferido abaixo.
+foreach ($v in 'SUPABASE_WORKDIR', 'SUPABASE_PROJECT_ID', 'SUPABASE_DB_URL', 'SUPABASE_DB_PASSWORD') {
+  if (Test-Path "Env:$v") { throw "Variavel de ambiente $v definida; abra um terminal limpo." }
+}
+$repo = Split-Path -Parent $PSScriptRoot
+$oficial = Join-Path $env:USERPROFILE '.financas\v2'
+$copia = Join-Path $env:USERPROFILE '.financas\copia'
+$backups = Join-Path (Split-Path -Parent $repo) 'financas-backups'
+
+$refTeste = (Get-Content (Join-Path $repo 'supabase\.temp\project-ref') -ErrorAction SilentlyContinue | Select-Object -First 1)
+$refOficial = (Get-Content (Join-Path $oficial 'supabase\.temp\project-ref') -ErrorAction SilentlyContinue | Select-Object -First 1)
+if (-not $refTeste -or -not $refOficial) { throw 'Projeto de testes ou oficial nao vinculado (supabase link).' }
+if ($refTeste -eq $refOficial) { throw 'O repositorio esta vinculado ao projeto OFICIAL. Nada foi feito.' }
+if (-not $Confirmar) {
+  Write-Host 'Isto APAGA o projeto de testes e o recria como copia do oficial. Rode de novo com -Confirmar.'
+  exit 1
+}
+
+Set-Location $repo
+New-Item -ItemType Directory -Force $copia | Out-Null
+$data = Get-Date -Format 'yyyy-MM-dd_HHmm'
+$destBackup = Join-Path $backups "${data}_teste_antes_de_recopiar"
+New-Item -ItemType Directory -Force $destBackup | Out-Null
+
+# Os dumps tem o usuario (hash da senha e segredo do MFA) e todos os dados:
+# sao apagados no fim, de qualquer jeito.
+$dump = Join-Path $copia 'oficial_dados.sql'
+$restaurar = Join-Path $copia 'restaurar_teste.sql'
+try {
+Write-Host '1/4 Backup do projeto de testes...'
+npx supabase --workdir $repo db dump --linked --data-only --use-copy -f (Join-Path $destBackup 'dados.sql') 2>&1 | Select-String 'Dumped|rror'
+if ((Get-Item (Join-Path $destBackup 'dados.sql')).Length -lt 1000) { throw 'Backup vazio; Docker ligado?' }
+
+Write-Host '2/4 Dump do oficial...'
+$excluir = @(
+  'auth.sessions', 'auth.refresh_tokens', 'auth.audit_log_entries', 'auth.flow_state', 'auth.one_time_tokens',
+  'auth.mfa_challenges', 'auth.mfa_amr_claims', 'auth.schema_migrations', 'auth.instances', 'auth.saml_providers',
+  'auth.saml_relay_states', 'auth.sso_providers', 'auth.sso_domains', 'auth.oauth_clients', 'auth.oauth_authorizations',
+  'auth.oauth_consents', 'auth.oauth_client_states', 'public.inscricoes_push'
+) -join ','
+npx supabase --workdir $oficial db dump --linked --data-only -s auth,public -x $excluir -f $dump 2>&1 | Select-String 'Dumped|rror'
+$sql = [IO.File]::ReadAllText($dump)
+if ($sql -notmatch 'INSERT INTO "auth"\."users"') { throw 'Dump do oficial sem o usuario; abortado antes de apagar o teste.' }
+$sql = $sql -replace "(?m)^SELECT pg_catalog\.setval\('""auth""\.""refresh_tokens_id_seq""'.*$", '' -replace "(?m)^\\(un)?restrict .*$", ''
+[IO.File]::WriteAllText($restaurar, "begin;`ndelete from auth.users;`n" + $sql + "`ncommit;`n", (New-Object Text.UTF8Encoding $false))
+
+Write-Host '3/4 Reset do projeto de testes (migrations do repositorio)...'
+npx supabase --workdir $repo db reset --remote=$refTeste --no-seed --yes 2>&1 | Select-String 'Target|rror|Reset'
+
+Write-Host '4/4 Restaurando e conferindo...'
+npx supabase --workdir $repo db query --linked --yes -f $restaurar 2>&1 | Select-String 'rror'
+$conta = Join-Path $copia 'contagens.sql'
+@'
+begin read only; set local role postgres;
+select json_build_object(
+  'usuarios', (select count(*) from auth.users), 'mfa', (select count(*) from auth.mfa_factors),
+  'categorias', (select count(*) from categorias), 'recorrentes', (select count(*) from recorrentes),
+  'parcelamentos', (select count(*) from parcelamentos), 'avulsos', (select count(*) from avulsos),
+  'execucoes', (select count(*) from execucoes), 'saldos', (select count(*) from saldos),
+  'descontos', (select count(*) from descontos_folha), 'config', (select count(*) from config),
+  'transacoes', (select count(*) from transacoes_bancarias), 'contas', (select count(*) from contas_pluggy),
+  'conexoes', (select count(*) from conexoes_pluggy), 'regras', (select count(*) from regras_categoria)
+)::text as r;
+rollback;
+'@ | Set-Content -Encoding utf8 $conta
+function Ler-Contagens($args2) {
+  $saida = (npx supabase @args2 db query --linked --yes -o json -f $conta 2>$null) -join "`n"
+  return ($saida.Substring($saida.IndexOf('{')) | ConvertFrom-Json).rows[0].r
+}
+$cTeste = Ler-Contagens @('--workdir', $repo)
+$cOficial = Ler-Contagens @('--workdir', $oficial)
+Write-Host "Teste:   $cTeste"
+Write-Host "Oficial: $cOficial"
+if ($cTeste -ne $cOficial) { throw 'Contagens diferentes: conferir antes de usar o teste.' }
+Write-Host 'Copia conferida: contagens iguais.'
+} finally {
+  Remove-Item -Force -ErrorAction SilentlyContinue $dump, $restaurar
+}

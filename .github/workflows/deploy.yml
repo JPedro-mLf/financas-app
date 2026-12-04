@@ -1,27 +1,49 @@
 name: Deploy PWA
 
+# Publica no GitHub Pages, num unico site:
+#   /financas-app/        app oficial (branch main, projeto Supabase oficial)
+#   /financas-app/v2/     endereco antigo do oficial, com aviso (sai depois)
+#   /financas-app/teste/  ambiente de testes (branch teste, projeto Supabase de
+#                         testes com copia dos dados; ESPECIFICACAO.md 14.40)
+#
+# Push no branch `teste` nao publica direto: o ambiente github-pages so aceita
+# o branch padrao. O workflow "Teste (branch)" roda no push do teste e, quando
+# termina bem, dispara este (workflow_run roda sempre a partir do main), que
+# reconstroi tudo: oficial a partir do main e teste a partir do commit conferido.
+#
+# O teste e montado num job separado, so com leitura e sem credenciais: codigo
+# ainda em teste nunca toca o build do oficial nem a permissao de publicar, e
+# se ele falhar o oficial e publicado mesmo assim (sem /teste/).
+
 on:
   push:
     branches: [main]
     paths:
       - 'app/**'
       - '.github/workflows/deploy.yml'
+  workflow_run:
+    workflows: ['Teste (branch)']
+    types: [completed]
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
+# Run de workflow_run com teste reprovado nao entra na fila (nem cancela um
+# deploy em andamento): ganha um grupo so dele e os jobs sao pulados.
 concurrency:
-  group: pages
+  group: pages-${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'success' && github.run_id || 'deploy' }}
   cancel-in-progress: true
 
 jobs:
-  build:
+  oficial:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -34,8 +56,7 @@ jobs:
         run: npm ci
 
       # Desde dez/2026 o app oficial usa o projeto Supabase da integracao Open
-      # Finance (o antigo "v2", ESPECIFICACAO.md 14.38). O projeto antigo de
-      # producao foi encerrado, com backup final.
+      # Finance (o antigo "v2", ESPECIFICACAO.md 14.38).
       - name: Build
         working-directory: app
         run: npm run build
@@ -55,16 +76,91 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL_V2 }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY_V2 }}
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-artifact@v4
         with:
+          name: site-oficial
           path: app/dist
+          retention-days: 1
 
-  deploy:
-    needs: build
+  teste:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      # Commit conferido pelo "Teste (branch)"; nos outros casos, a ponta do
+      # branch teste (se existir).
+      - name: Commit do teste
+        id: ref
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          if [ -n "$SHA" ]; then
+            echo "ref=$SHA" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --heads "https://github.com/${GITHUB_REPOSITORY}.git" teste > /dev/null; then
+            echo "ref=teste" >> "$GITHUB_OUTPUT"
+          else
+            echo "Branch teste nao existe; pulando o ambiente de testes."
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.ref.outputs.ref != ''
+        with:
+          ref: ${{ steps.ref.outputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.ref.outputs.ref != ''
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      # Projeto de testes = o antigo projeto de producao (secrets de antes).
+      - name: Build ambiente de testes
+        if: steps.ref.outputs.ref != ''
+        working-directory: app
+        run: |
+          npm ci
+          npx vite build --outDir dist-teste --emptyOutDir
+        env:
+          VITE_AMBIENTE: teste
+          BASE_PATH: /financas-app/teste/
+          VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+
+      - uses: actions/upload-artifact@v4
+        if: steps.ref.outputs.ref != ''
+        with:
+          name: site-teste
+          path: app/dist-teste
+          retention-days: 1
+
+  publicar:
+    needs: [oficial, teste]
+    if: always() && needs.oficial.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site-oficial
+          path: site
+
+      - name: Ambiente de testes (se montou)
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: site-teste
+          path: site/teste
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
       - id: deployment
         uses: actions/deploy-pages@v4

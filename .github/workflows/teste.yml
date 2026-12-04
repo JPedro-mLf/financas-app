@@ -1,0 +1,43 @@
+name: Teste (branch)
+
+# Push no branch `teste` (ESPECIFICACAO.md 14.40): confere que o app compila e,
+# dando certo, o "Deploy PWA" (via workflow_run, a partir do main) publica o
+# ambiente de testes em /financas-app/teste/ junto com o oficial.
+
+on:
+  push:
+    branches: [teste]
+    paths:
+      - 'app/**'
+      - '.github/workflows/teste.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conferir:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Tipos e build
+        working-directory: app
+        run: |
+          npx tsc --noEmit
+          npx vite build --outDir /tmp/build-teste
+        env:
+          VITE_AMBIENTE: teste
+          BASE_PATH: /financas-app/teste/
+          VITE_SUPABASE_URL: https://exemplo.supabase.co
+          VITE_SUPABASE_ANON_KEY: chave-de-exemplo
