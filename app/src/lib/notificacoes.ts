@@ -34,9 +34,9 @@ export async function estadoNotificacoes(): Promise<EstadoNotificacoes> {
 }
 
 export async function ativarNotificacoes(): Promise<string | null> {
-  if (!temSuporte()) return 'Este navegador nao recebe notificacoes.';
+  if (!temSuporte()) return 'Este navegador não recebe notificações.';
   const permissao = await Notification.requestPermission();
-  if (permissao !== 'granted') return 'Permissao de notificacao nao concedida.';
+  if (permissao !== 'granted') return 'Permissão de notificação não concedida.';
   const registro = await navigator.serviceWorker.ready;
   const inscricao =
     (await registro.pushManager.getSubscription()) ??
@@ -64,8 +64,8 @@ export async function desativarNotificacoes(): Promise<void> {
 // Notificacao local, para conferir se o aparelho mostra (sem passar pelo servidor).
 export async function testarNotificacao(): Promise<void> {
   const registro = await navigator.serviceWorker.ready;
-  await registro.showNotification('Financas', {
-    body: 'Notificacoes ativas neste aparelho.',
+  await registro.showNotification('Finanças', {
+    body: 'Notificações ativas neste aparelho.',
     icon: 'pwa-192x192.png',
     badge: 'pwa-64x64.png',
     tag: 'teste',

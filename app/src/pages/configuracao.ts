@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabaseClient';
 import { formatBRL, formatData, rotuloCiclo, todayISO } from '../lib/format';
 import { instalar, situacaoInstalacao } from '../lib/instalar';
 import { ativarNotificacoes, desativarNotificacoes, estadoNotificacoes, testarNotificacao } from '../lib/notificacoes';
+import { montarValoresFixos } from './valoresFixos';
 
 type Config = { dia_fechamento: number; dia_vencimento: number; horizonte_meses: number; taxa_cheque_especial: number };
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa'; ativa: boolean };
@@ -15,7 +16,7 @@ type Ancora = {
 };
 
 export async function renderConfiguracao(page: HTMLElement): Promise<void> {
-  page.innerHTML = `<p>Carregando configuracao...</p>`;
+  page.innerHTML = `<p>Carregando configuração...</p>`;
 
   const { data: cicloAtual } = await supabase.rpc('ciclo', { d: todayISO() });
 
@@ -36,7 +37,12 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
   const ancora = saldoRes.data as Ancora | null;
 
   page.innerHTML = `
-    <h1>Configuracao</h1>
+    <h1>Configuração</h1>
+
+    <section class="cartao" id="cartao-fixos">
+      <h2>Valores fixos</h2>
+      <p class="msg">Carregando...</p>
+    </section>
 
     <section class="cartao">
       <h2>Ciclo</h2>
@@ -47,14 +53,14 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
         <label>Dia de vencimento da fatura
           <input type="number" name="dia_vencimento" min="1" max="31" value="${config?.dia_vencimento ?? 3}" required>
         </label>
-        <label>Horizonte de previsao (meses)
+        <label>Horizonte de previsão (meses)
           <input type="number" name="horizonte_meses" min="1" max="24" value="${config?.horizonte_meses ?? 3}" required>
         </label>
-        <label>Juros do cheque especial (% ao mes, com IOF)
+        <label>Juros do cheque especial (% ao mês, com IOF)
           <input type="number" name="taxa_cheque_especial" min="0" max="100" step="0.001" inputmode="decimal"
             value="${Number(((config?.taxa_cheque_especial ?? 0.08965) * 100).toFixed(3))}" required>
         </label>
-        <p class="msg">Cobrado na previsao sobre o saldo acumulado que terminar um mes negativo.</p>
+        <p class="msg">Cobrado na previsão sobre o saldo acumulado que terminar um mês negativo.</p>
         <button type="submit">Salvar</button>
         <p class="msg" id="msg-config" hidden></p>
       </form>
@@ -84,7 +90,7 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
         ${descontos.map((d) => `<li>${d.descricao}: ${d.percentual != null ? `${d.percentual}%` : formatBRL(d.valor_fixo)}</li>`).join('') || '<li>Nenhum desconto ainda.</li>'}
       </ul>
       <form id="form-desconto" class="form">
-        <label>Descricao<input type="text" name="descricao" required></label>
+        <label>Descrição<input type="text" name="descricao" required></label>
         <label>Percentual (%)<input type="number" name="percentual" step="0.0001"></label>
         <label>ou valor fixo (R$)<input type="number" name="valor_fixo" step="0.01"></label>
         <button type="submit">Adicionar</button>
@@ -94,9 +100,9 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
 
     <section class="cartao">
       <h2>Saldo atual</h2>
-      <p>Ponto de partida da previsao (tela Resumo). Digite hoje, em qualquer dia, a soma do saldo de
-        todas as suas contas (corrente e poupanca, sem os cartoes -- o que voce deve
-        no cartao ja entra pelas faturas): a previsao soma so o que ainda nao
+      <p>Ponto de partida da previsão (tela Resumo). Digite hoje, em qualquer dia, a soma do saldo de
+        todas as suas contas (corrente e poupança, sem os cartões -- o que você deve
+        no cartão já entra pelas faturas): a previsão soma só o que ainda não
         passou pela conta neste ciclo${cicloAtual ? ` (${rotuloCiclo(cicloAtual)})` : ''}.</p>
       ${ancora ? renderAncora(ancora) : ''}
       <form id="form-saldo" class="form">
@@ -109,14 +115,14 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
     </section>
 
     <section class="cartao">
-      <h2>Autenticacao em duas etapas</h2>
-      <p>${mfaAtivo ? 'MFA ativo nesta conta.' : 'MFA ainda nao configurado.'}</p>
+      <h2>Autenticação em duas etapas</h2>
+      <p>${mfaAtivo ? 'MFA ativo nesta conta.' : 'MFA ainda não configurado.'}</p>
       ${mfaAtivo ? '' : '<button id="btn-mfa-enroll" type="button">Ativar MFA</button>'}
       <div id="mfa-enroll-area"></div>
     </section>
 
     <section class="cartao" id="cartao-notificacoes">
-      <h2>Notificacoes</h2>
+      <h2>Notificações</h2>
       <p class="msg">Carregando...</p>
     </section>
 
@@ -126,8 +132,8 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
     </section>
 
     <section class="cartao">
-      <h2>Sessao</h2>
-      <p class="msg">Para entrar de novo sera preciso a senha e o codigo do autenticador.</p>
+      <h2>Sessão</h2>
+      <p class="msg">Para entrar de novo será preciso a senha e o código do autenticador.</p>
       <button id="btn-sair" type="button" class="btn-secundario">Sair</button>
     </section>
   `;
@@ -143,6 +149,10 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
     // O onAuthStateChange do main.ts leva para o login quando a sessao some.
     await supabase.auth.signOut();
   });
+
+  const cartaoFixos = page.querySelector<HTMLElement>('#cartao-fixos')!;
+  if (cicloAtual) void montarValoresFixos(cartaoFixos, cicloAtual as string, categorias);
+  else cartaoFixos.innerHTML = '<h2>Valores fixos</h2><p class="msg erro">Ciclo atual indisponível.</p>';
 
   void montarNotificacoes(page);
 
@@ -161,19 +171,19 @@ async function montarNotificacoes(page: HTMLElement): Promise<void> {
   const corpo =
     estado === 'sem_suporte'
       ? situacaoInstalacao() === 'ios'
-        ? '<p class="msg">No iPhone, as notificacoes funcionam com o app instalado na tela de inicio (veja "Instalar o app" abaixo). Depois, abra por ele e volte aqui.</p>'
-        : '<p class="msg">Este navegador nao recebe notificacoes.</p>'
+        ? '<p class="msg">No iPhone, as notificações funcionam com o app instalado na tela de início (veja "Instalar o app" abaixo). Depois, abra por ele e volte aqui.</p>'
+        : '<p class="msg">Este navegador não recebe notificações.</p>'
       : estado === 'negada'
-        ? '<p class="msg">As notificacoes estao bloqueadas para este app. Libere nas configuracoes do celular (Apps &gt; Financas &gt; Notificacoes) e volte aqui.</p>'
+        ? '<p class="msg">As notificações estão bloqueadas para este app. Libere nas configurações do celular (Apps &gt; Finanças &gt; Notificações) e volte aqui.</p>'
         : estado === 'ativa'
-          ? `<p class="msg sucesso">Ativas neste aparelho. Voce recebe um aviso quando a sincronizacao (manha e noite) trouxer transacoes novas para revisar.</p>
+          ? `<p class="msg sucesso">Ativas neste aparelho. Você recebe um aviso quando a sincronização (manhã e noite) trouxer transações novas para revisar.</p>
              <div class="linha-controles">
                <button type="button" class="btn-secundario" id="btn-testar-notif">Testar</button>
                <button type="button" class="btn-secundario" id="btn-desativar-notif">Desativar</button>
              </div>`
-          : `<p class="msg">Receba um aviso quando a sincronizacao trouxer transacoes novas para revisar. O aviso so mostra quantidades, nunca valores.</p>
-             <button type="button" id="btn-ativar-notif">Ativar notificacoes</button>`;
-  cartao.innerHTML = `<h2>Notificacoes</h2>${corpo}<p class="msg erro" id="msg-notif" hidden></p>`;
+          : `<p class="msg">Receba um aviso quando a sincronização trouxer transações novas para revisar. O aviso só mostra quantidades, nunca valores.</p>
+             <button type="button" id="btn-ativar-notif">Ativar notificações</button>`;
+  cartao.innerHTML = `<h2>Notificações</h2>${corpo}<p class="msg erro" id="msg-notif" hidden></p>`;
 
   const erro = (texto: string) => {
     const p = cartao.querySelector<HTMLParagraphElement>('#msg-notif')!;
@@ -209,10 +219,10 @@ function renderInstalar(): string {
         <button id="btn-instalar" type="button">Instalar app</button>`;
     case 'ios':
       return `<p class="msg">No iPhone, pelo Safari: toque em <strong>Compartilhar</strong>
-        (o quadrado com a seta) e depois em <strong>Adicionar a Tela de Inicio</strong>.</p>`;
+        (o quadrado com a seta) e depois em <strong>Adicionar à Tela de Início</strong>.</p>`;
     default:
       return `<p class="msg">Abra o menu do navegador e escolha <strong>Instalar app</strong>
-        ou <strong>Adicionar a tela inicial</strong>.</p>`;
+        ou <strong>Adicionar à tela inicial</strong>.</p>`;
   }
 }
 
@@ -257,7 +267,7 @@ function wireCategoriaForm(page: HTMLElement): void {
       msg.textContent = `Erro: ${error.message}`;
       msg.className = 'msg erro';
     } else {
-      msg.textContent = 'Categoria adicionada. Recarregue a tela para ve-la na lista.';
+      msg.textContent = 'Categoria adicionada. Recarregue a tela para vê-la na lista.';
       msg.className = 'msg sucesso';
       form.reset();
     }
@@ -285,7 +295,7 @@ function wireDescontoForm(page: HTMLElement): void {
       msg.textContent = `Erro: ${error.message}`;
       msg.className = 'msg erro';
     } else {
-      msg.textContent = 'Desconto adicionado. Recarregue a tela para ve-lo na lista.';
+      msg.textContent = 'Desconto adicionado. Recarregue a tela para vê-lo na lista.';
       msg.className = 'msg sucesso';
       form.reset();
     }
@@ -331,13 +341,13 @@ function wireSaldoForm(page: HTMLElement, userId: string | undefined, cicloAtual
 
 function renderAncora(a: Ancora): string {
   if (!a.data_apuracao) {
-    return `<p id="ancora-info">Ultimo saldo registrado (${rotuloCiclo(a.ciclo)}, fim do ciclo):
+    return `<p id="ancora-info">Último saldo registrado (${rotuloCiclo(a.ciclo)}, fim do ciclo):
       <strong>${formatBRL(a.valor_apurado)}</strong></p>`;
   }
   return `
     <div id="ancora-info">
       <p>Registrado em ${formatData(a.data_apuracao)}: <strong>${formatBRL(a.valor_apurado)}</strong></p>
-      <p>Ainda vai passar pela conta ate o fim do ciclo: ${formatBRL(a.pendente)}</p>
+      <p>Ainda vai passar pela conta até o fim do ciclo: ${formatBRL(a.pendente)}</p>
       <p>Saldo esperado no fim de ${rotuloCiclo(a.ciclo)}: <strong>${formatBRL(a.saldo_fim_ciclo)}</strong></p>
     </div>`;
 }
@@ -371,10 +381,10 @@ function wireMfaEnroll(page: HTMLElement): void {
 
     area.innerHTML = `
       <div class="qr-mfa"><img id="mfa-qr-img" alt="QR code do autenticador"></div>
-      <p class="msg">Nao conseguiu escanear? Digite esta chave manualmente no app
+      <p class="msg">Não conseguiu escanear? Digite esta chave manualmente no app
         autenticador: <code id="mfa-secret"></code></p>
       <form id="form-mfa-verify" class="form">
-        <label>Codigo do autenticador<input type="text" name="codigo" inputmode="numeric" required></label>
+        <label>Código do autenticador<input type="text" name="codigo" inputmode="numeric" required></label>
         <button type="submit">Confirmar</button>
         <p class="msg" id="msg-mfa" hidden></p>
       </form>

@@ -45,7 +45,7 @@ const ROTULO_STATUS: Record<string, string> = {
 };
 
 export async function renderTransacoes(page: HTMLElement): Promise<void> {
-  page.innerHTML = `<p>Carregando transacoes...</p>`;
+  page.innerHTML = `<p>Carregando transações...</p>`;
 
   const { data: cicloAtual, error: cicloError } = await supabase.rpc('ciclo', { d: todayISO() });
   if (cicloError || !cicloAtual) {
@@ -57,7 +57,7 @@ export async function renderTransacoes(page: HTMLElement): Promise<void> {
 }
 
 async function renderCiclo(page: HTMLElement, ciclo: string, resumido: boolean): Promise<void> {
-  page.innerHTML = `<p>Carregando transacoes...</p>`;
+  page.innerHTML = `<p>Carregando transações...</p>`;
 
   const [{ data: linhas, error }, periodo] = await Promise.all([
     supabase
@@ -71,7 +71,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, resumido: boolean):
   ]);
 
   if (error) {
-    page.innerHTML = `<p class="msg erro">Erro ao carregar transacoes: ${error.message}</p>`;
+    page.innerHTML = `<p class="msg erro">Erro ao carregar transações: ${error.message}</p>`;
     return;
   }
 
@@ -85,7 +85,7 @@ async function renderCiclo(page: HTMLElement, ciclo: string, resumido: boolean):
     </button>
     ${
       linhasTipadas.length === 0
-        ? '<p>Nenhuma transacao neste ciclo.</p>'
+        ? '<p>Nenhuma transação neste ciclo.</p>'
         : resumido
           ? renderListaResumida(linhasTipadas)
           : renderListaDetalhada(linhasTipadas)
@@ -133,11 +133,11 @@ function renderListaDetalhada(linhas: LinhaFluxo[]): string {
           </p>
           ${
             l.origem === 'banco'
-              ? '<p class="msg">Transacao do banco ainda nao revisada -- ja conta no saldo como provisoria. Confirme, ignore ou vincule na aba Revisar.</p>'
+              ? '<p class="msg">Transação do banco ainda não revisada -- já conta no saldo como provisória. Confirme, ignore ou vincule na aba Revisar.</p>'
               : l.origem === 'desconto'
-              ? '<p class="msg">Desconto em folha, calculado sobre o salario do mes. Ajuste a regra em Configuracao.</p>'
+              ? '<p class="msg">Desconto em folha, calculado sobre o salário do mês. Ajuste a regra em Configuração.</p>'
               : l.origem === 'parcelamento'
-              ? '<p class="msg">Parcela de um parcelamento -- valor da serie inteira, so leitura. Ajuste em Supabase Studio se precisar.</p>'
+              ? '<p class="msg">Parcela de um parcelamento -- o valor vale para a série inteira. Para mudar, use a aba Parcelas.</p>'
               : `<div class="linha-controles">
                   <input type="number" step="0.01" class="valor-editar" value="${l.valor}" aria-label="Valor">
                   ${
@@ -232,7 +232,7 @@ function wireEdicao(page: HTMLElement, ciclo: string): void {
     });
 
     btnExcluir?.addEventListener('click', async () => {
-      if (!confirm('Excluir este lancamento avulso?')) return;
+      if (!confirm('Excluir este lançamento avulso?')) return;
       const { error: deleteError } = await supabase.from('avulsos').delete().eq('id', origemId);
       if (deleteError) {
         msg.hidden = false;

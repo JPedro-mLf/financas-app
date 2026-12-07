@@ -77,17 +77,17 @@ const FILTROS: { id: Filtro; rotulo: string }[] = [
   { id: 'todas', rotulo: 'Todas' },
   { id: 'no_saldo', rotulo: 'Contam no saldo' },
   { id: 'fora', rotulo: 'Fora do saldo' },
-  { id: 'sugestao', rotulo: 'Com sugestao' },
+  { id: 'sugestao', rotulo: 'Com sugestão' },
   { id: 'parceladas', rotulo: 'Parceladas' },
   { id: 'revisadas', rotulo: 'Revisadas' },
 ];
 
 const ROTULO_VINCULO: Record<string, string> = {
-  avulso: 'lancamento',
+  avulso: 'lançamento',
   parcelamento: 'parcelamento',
   execucao: 'recorrente',
   liquidacao: 'pagamento de fatura',
-  interna: 'transferencia entre suas contas',
+  interna: 'transferência entre suas contas',
 };
 
 // Pix no credito: o Pix "com cartao" e a recarga/retirada da carteira nao contam --
@@ -96,9 +96,9 @@ const ROTULO_VINCULO: Record<string, string> = {
 function rotuloVinculo(i: { vinculo_tipo: string | null; descricao: string }): string {
   const d = i.descricao.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
   if (i.vinculo_tipo === 'liquidacao' && /^pix enviado .* com cartao$/.test(d))
-    return 'Pix no credito (o gasto conta na cobranca do cartao)';
+    return 'Pix no crédito (o gasto conta na cobrança do cartão)';
   if (i.vinculo_tipo === 'interna' && /^(recarga em carteira via cartao de credito|retirada de saldo por lastro)/.test(d))
-    return 'Pix no credito (movimento da carteira, nao conta)';
+    return 'Pix no crédito (movimento da carteira, não conta)';
   return ROTULO_VINCULO[i.vinculo_tipo ?? ''] ?? '';
 }
 
@@ -132,7 +132,7 @@ const gravarPreferencia = (chave: string, valor: string): void => {
   }
 };
 
-const rotuloConta = (banco: string, tipo: TipoConta) => `${banco} · ${tipo === 'CREDIT' ? 'cartao' : 'conta'}`;
+const rotuloConta = (banco: string, tipo: TipoConta) => `${banco} · ${tipo === 'CREDIT' ? 'cartão' : 'conta'}`;
 
 export async function renderRevisar(page: HTMLElement): Promise<void> {
   page.innerHTML = `<p>Carregando...</p>`;
@@ -275,15 +275,15 @@ async function renderEscopo(page: HTMLElement, escopo: Escopo, filtro: Filtro, l
 
   page.innerHTML = `
     <div class="modo-revisar" role="group" aria-label="Revisar por">
-      <button type="button" class="chip ${porBanco ? '' : 'ativo'}" data-modo="mes">Por mes</button>
+      <button type="button" class="chip ${porBanco ? '' : 'ativo'}" data-modo="mes">Por mês</button>
       <button type="button" class="chip ${porBanco ? 'ativo' : ''}" data-modo="banco">Por banco</button>
     </div>
     ${cabecalho}
 
     <section class="cartao resumo-revisar">
       <p><strong>${resumo?.itens_para_revisar ?? 0}</strong> para revisar (todos os meses)</p>
-      <p>Ja no saldo, provisorio: ${formatBRL(resumo?.valor_provisorio_no_saldo ?? 0)}</p>
-      <p>Fora do saldo ate confirmar: ${formatBRL(resumo?.valor_fora_do_saldo ?? 0)}</p>
+      <p>Já no saldo, provisório: ${formatBRL(resumo?.valor_provisorio_no_saldo ?? 0)}</p>
+      <p>Fora do saldo até confirmar: ${formatBRL(resumo?.valor_fora_do_saldo ?? 0)}</p>
     </section>
 
     <div class="filtros">
@@ -299,9 +299,9 @@ async function renderEscopo(page: HTMLElement, escopo: Escopo, filtro: Filtro, l
       filtro !== 'revisadas' && filtro !== 'parceladas' && saidasProprias > 0
         ? `<div class="acao-lote">
             <button type="button" class="btn-secundario" id="btn-ignorar-proprias">
-              Ignorar transferencias para mim sem par (${saidasProprias})
+              Ignorar transferências para mim sem par (${saidasProprias})
             </button>
-            <p class="msg">Saidas do seu CPF para conta nao conectada (todos os meses). Cada uma fica em
+            <p class="msg">Saídas do seu CPF para conta não conectada (todos os meses). Cada uma fica em
               Revisadas, com Desfazer.</p>
           </div>`
         : ''
@@ -388,10 +388,10 @@ function contar(itens: ItemRevisar[], f: Filtro): number {
 }
 
 function rotuloSituacao(i: ItemRevisar): string {
-  if (i.candidatos.length > 0) return '<span class="selo selo-sugestao">sugestao</span>';
-  if (i.conta_no_saldo) return '<span class="selo selo-saldo">ja conta no saldo</span>';
+  if (i.candidatos.length > 0) return '<span class="selo selo-sugestao">sugestão</span>';
+  if (i.conta_no_saldo) return '<span class="selo selo-saldo">já conta no saldo</span>';
   // Do proprio CPF sem par (14.37): nao conta; o motor espera 3 dias pelo par.
-  if (i.transferencia_propria) return '<span class="selo">transferencia sua: aguardando o par (nao conta)</span>';
+  if (i.transferencia_propria) return '<span class="selo">transferência sua: aguardando o par (não conta)</span>';
   return '<span class="selo">fora do saldo</span>';
 }
 
@@ -403,7 +403,7 @@ function renderItem(i: ItemRevisar, categorias: Categoria[]): string {
   const meta = [
     formatData(i.data),
     i.banco,
-    i.tipo_conta === 'CREDIT' ? 'Cartao' : rotuloMeio(i.meio_inferido),
+    i.tipo_conta === 'CREDIT' ? 'Cartão' : rotuloMeio(i.meio_inferido),
     i.parcela_total && i.parcela_total > 1 ? `parcela ${i.parcela_numero}/${i.parcela_total}` : null,
   ].filter(Boolean).join(' · ');
 
@@ -417,7 +417,7 @@ function renderItem(i: ItemRevisar, categorias: Categoria[]): string {
       ${
         i.candidatos.length > 0
           ? `<div class="candidatos">
-              <p class="msg">E um destes?</p>
+              <p class="msg">É um destes?</p>
               ${i.candidatos.map((c, n) => `
                 <div class="candidato">
                   <span>${escapar(rotuloCandidato(c))}</span>
@@ -441,8 +441,8 @@ function renderItem(i: ItemRevisar, categorias: Categoria[]): string {
 }
 
 function rotuloCandidato(c: Candidato): string {
-  if (c.tipo === 'liquidacao') return 'Pagamento de fatura do cartao';
-  const tipo = c.tipo === 'avulso' ? 'Lancamento' : c.tipo === 'parcelamento' ? 'Parcelamento' : 'Recorrente';
+  if (c.tipo === 'liquidacao') return 'Pagamento de fatura do cartão';
+  const tipo = c.tipo === 'avulso' ? 'Lançamento' : c.tipo === 'parcelamento' ? 'Parcelamento' : 'Recorrente';
   return [
     `${tipo}: ${c.descricao ?? ''}`,
     c.valor != null ? formatBRL(c.valor) : null,
@@ -453,8 +453,8 @@ function rotuloCandidato(c: Candidato): string {
 function renderParceladas(itens: ItemParcelado[]): string {
   if (itens.length === 0) return '<p class="msg">Nenhuma parcela do banco neste ciclo.</p>';
   return `
-    <p class="msg">Parcelas que o banco mostrou. Nao contam no saldo por aqui: quem conta e o
-      parcelamento que voce cadastrou. Use esta lista so para conferir.</p>
+    <p class="msg">Parcelas que o banco mostrou. Não contam no saldo por aqui: quem conta é o
+      parcelamento que você cadastrou. Use esta lista só para conferir.</p>
     <ul class="lista-ciclo lista-revisar">
       ${itens.map((i) => {
         const parcela = i.parcela_total ? `parcela ${i.parcela_numero ?? '?'}/${i.parcela_total}` : 'parcelada';
@@ -477,14 +477,14 @@ function renderParceladas(itens: ItemParcelado[]): string {
                 ? `${
                     i.candidatos.length > 0
                       ? `<div class="candidatos">
-                          <p class="msg">E um destes parcelamentos?</p>
+                          <p class="msg">É um destes parcelamentos?</p>
                           ${i.candidatos.map((c, n) => `
                             <div class="candidato">
                               <span>${escapar(rotuloCandidato(c))}</span>
                               <button type="button" class="btn-secundario btn-vincular" data-n="${n}">Vincular</button>
                             </div>`).join('')}
                         </div>`
-                      : '<p class="msg">Cadastre esta compra na aba Parcelar; na proxima sincronizacao ela passa a "confere".</p>'
+                      : '<p class="msg">Cadastre esta compra na aba Parcelas; na próxima sincronização ela passa a "confere".</p>'
                   }
                   <div class="linha-controles">
                     <button type="button" class="btn-secundario btn-ignorar">Ignorar</button>
@@ -504,7 +504,7 @@ function renderParceladas(itens: ItemParcelado[]): string {
 // Vincular a qualquer lancamento do mes (ESPECIFICACAO.md 14.31): a lista vem
 // de opcoes_de_vinculo so quando o usuario pede.
 const BOTAO_OUTRO_LANCAMENTO = `
-  <button type="button" class="btn-link btn-outro-lancamento">Vincular a outro lancamento do mes...</button>
+  <button type="button" class="btn-link btn-outro-lancamento">Vincular a outro lançamento do mês...</button>
   <div class="candidatos opcoes-livres" hidden></div>`;
 
 // Ajustar sem desfazer: so quando a transacao esta ligada a um lancamento
@@ -524,7 +524,7 @@ function renderRevisadas(itens: ItemRevisado[], categorias: Categoria[], agrupar
   if (itens.length === 0) return '<p class="msg">Nada revisado aqui.</p>';
   return listaAgrupada(itens, agrupar, (i) => {
         const como = i.estado === 'ignorada' ? 'Ignorada'
-          : i.estado === 'confirmada' ? 'Confirmada como lancamento'
+          : i.estado === 'confirmada' ? 'Confirmada como lançamento'
           : `${i.vinculo_automatico ? 'Vinculada automaticamente' : 'Vinculada'} a ${rotuloVinculo(i)}${i.vinculado_a ? `: ${i.vinculado_a}` : ''}`;
         return `
           <li data-id="${i.id}">
@@ -533,7 +533,7 @@ function renderRevisadas(itens: ItemRevisado[], categorias: Categoria[], agrupar
               <span class="valor-${i.sentido}">${sinal(i.sentido)} ${formatBRL(i.valor)}</span>
             </div>
             <p class="linha-meta">${escapar([formatData(i.data), i.banco, como, i.categoria_nome].filter(Boolean).join(' · '))}${
-              i.removida_em ? ' <span class="selo selo-sugestao">o banco removeu esta transacao</span>' : ''
+              i.removida_em ? ' <span class="selo selo-sugestao">o banco removeu esta transação</span>' : ''
             }</p>
             <div class="linha-controles">
               ${renderAjuste(i, categorias)}
@@ -619,8 +619,8 @@ function wireItens(page: HTMLElement, recarregar: () => Promise<void>): void {
       }
       const opcoes = (data ?? []) as Candidato[];
       caixa.innerHTML = opcoes.length === 0
-        ? '<p class="msg">Nenhum lancamento livre neste mes. Cadastre-o e volte aqui, ou confirme com uma categoria.</p>'
-        : `<p class="msg">Lancamentos do mes ainda sem banco, pelo valor mais proximo:</p>
+        ? '<p class="msg">Nenhum lançamento livre neste mês. Cadastre-o e volte aqui, ou confirme com uma categoria.</p>'
+        : `<p class="msg">Lançamentos do mês ainda sem banco, pelo valor mais próximo:</p>
            ${opcoes.map((c, n) => `
              <div class="candidato">
                <span>${escapar(rotuloCandidato(c))}</span>

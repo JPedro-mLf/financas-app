@@ -2068,3 +2068,119 @@ Migration `20261205000001` (`inscricoes_push`), teste `19_notificacoes_push.sql`
   (Badging API). No Android o número ou ponto no ícone vem da própria
   notificação (o Chrome Android não tem a Badging API).
 - Tocar na notificação abre o app direto no Revisar.
+
+### 14.40 Ambiente de testes, aba Parcelamentos e valores fixos (04/12/2026) [decidido]
+
+Migrations `20261206000001_parcelamentos_e_valores_fixos` e
+`20261206000002_valor_do_mes_e_parcelas_conferidas`, teste
+`20_parcelamentos_e_valores_fixos.sql`. Revisão independente antes de publicar
+(SQL, segurança, telas, publicação); os achados reais foram corrigidos.
+
+- **Ambiente de testes [decidido].** O antigo projeto de produção
+  (`Finances-DB`) virou o projeto de testes: backup antes
+  (`financas-backups/2026-12-04_antigo_antes_virar_teste/`), `db reset` com as
+  migrations do repositório e cópia completa do oficial (usuário com a mesma
+  senha e MFA, sem sessões; todos os dados do `public`, menos
+  `inscricoes_push`). Conferido: contagens iguais e impressão digital (md5)
+  idêntica de `v_fluxo`, `v_saldo_acumulado` e `v_para_revisar`. Sem
+  sincronização da Pluggy nem notificações no teste.
+  - **Fluxo:** migration nova vai primeiro para o teste (`db push` na raiz do
+    repositório, que fica vinculada ao projeto de testes) e a bateria de testes
+    roda lá; o front-end vai para o branch `teste`, publicado em
+    `/financas-app/teste/` com a faixa "AMBIENTE DE TESTE". Depois de aprovado
+    pelo usuário: backup do oficial, `db push` no oficial (workdir
+    `%USERPROFILE%\.financas\v2`) e merge do `teste` no `main`.
+  - **Publicação:** o ambiente `github-pages` só aceita o branch padrão; o
+    workflow "Teste (branch)" confere o build no push do `teste` e dispara o
+    "Deploy PWA" (`workflow_run`, a partir do `main`), que monta o site com o
+    oficial (`main`) e o teste (`teste`). O build do teste usa os secrets
+    `SUPABASE_URL`/`SUPABASE_ANON_KEY` (os do antigo projeto de produção). O
+    keepalive voltou a pingar esse projeto.
+  - **Recopiar o oficial:** `scripts/copiar-oficial-para-teste.ps1 -Confirmar`
+    (backup do teste, dump do oficial, reset, restauração, conferência das
+    contagens). Recusa rodar se o repositório estiver vinculado ao oficial ou
+    se houver variável `SUPABASE_*` de alvo no terminal; passa o projeto de
+    testes explicitamente ao `db reset`; apaga os dumps no fim (têm o hash da
+    senha e o segredo do MFA).
+  - **Publicação isolada:** o teste é montado num job separado, só leitura e
+    sem credenciais, a partir do commit conferido; se falhar, o oficial é
+    publicado mesmo assim (sem `/teste/`). O service worker do oficial ignora
+    `/teste` e `/v2`, com e sem barra no fim; o clique numa notificação do
+    oficial não reaproveita janela do app de teste.
+  - **Limite conhecido:** o teste fica na mesma origem
+    (`<usuario>.github.io`), então divide o armazenamento do navegador com o
+    oficial. O isolamento é de dados (outro banco), não de código: o código do
+    teste é o mesmo que vai para o oficial. Para isolar também o navegador,
+    publicar o teste em outro domínio (ex.: Cloudflare Pages).
+  - As 119 transações manuais que só existiam na produção antiga continuam no
+    backup final (`2026-12-04_producao_BACKUP_FINAL_encerramento`).
+- **Configuração na engrenagem [decidido].** Saiu da barra de abas e virou um
+  ícone no topo de todas as telas.
+- **Aba Parcelamentos [decidido].** Substitui "Parcelar": lista com o andamento
+  (parcela do mês, quando termina, quanto falta, parcelas já conferidas com o
+  banco), busca, filtro Ativos/Encerrados, "+ Novo" (o formulário de antes) e
+  editar/excluir. O andamento vem da view `v_parcelamentos_cadastro` (mês
+  corrente pela data de Brasília; "conferidas" conta parcelas distintas, não
+  transações, por causa dos pedidos divididos em séries). Editar e
+  excluir são UPDATE/DELETE diretos (RLS do dono + MFA); a quantidade de
+  parcelas não pode ficar menor que as já conferidas pelo banco. Ao excluir, o
+  gatilho `parcelamentos_devolver_transacao` (14.20) devolve para o Revisar as
+  transações ligadas a ele.
+- **Valores fixos na Configuração [decidido].** Salário, almoço, assinaturas e
+  contas (`recorrentes`): editar valor, descrição, categoria e dia; criar novo;
+  encerrar; retomar.
+  - **Mudar o valor vale "a partir de" um mês** (`alterar_valor_recorrente`):
+    os meses anteriores sem valor próprio ganham uma execução `previsto` com o
+    valor antigo (exatamente o que a tela já mostrava), então histórico, Resumo
+    e saldo acumulado não mudam. Do mês escolhido em diante, execuções só
+    previstas e sem transação do banco passam a seguir o valor novo. Recorrente
+    estimado (teto de gasto) não congela nada: passado já vale zero (limite: a
+    `v_reserva_estimados`, só usada pelo Power BI, recalcula a reserva passada
+    com o teto novo).
+  - **Valor do mês em todo lugar:** `folha_despesas_no_ciclo` (almoço na folha
+    → líquido esperado do salário e bruto de salário pago) e o motor (passos
+    2b e 3) usam `coalesce(execucao.valor_realizado, valor_previsto)`, então o
+    mês guardado com o valor antigo é comparado com o valor antigo.
+  - **Encerrar** (`encerrar_recorrente`): o último mês é o anterior ao
+    escolhido (`data_fim` = véspera do primeiro dia de caixa do mês escolhido,
+    `primeiro_dia_do_ciclo_caixa`). Recusa encerrar antes de um mês já pago.
+    "Tirar o fim" só aparece enquanto o fim é futuro; um encerrado no passado
+    não é retomado (recriaria os meses em que não existiu): cadastra-se outro.
+  - **Novo:** `data_inicio` = primeiro dia cujo caixa cai no mês escolhido (no
+    crédito, a compra do mês anterior que vence nele).
+  - As funções não são SECURITY DEFINER: rodam com o papel do usuário, então o
+    RLS do dono e a trava de MFA valem dentro delas.
+  - **Dia do salário continua fixo** (penúltimo dia do mês; sábado/domingo,
+    sexta antes). A tela mostra a regra. Torná-la configurável fica para a
+    replicação do app para outras pessoas: muda o recorte de todos os meses.
+
+### 14.41 Agendamento no Supabase, acentos e diagnóstico das notificações (06/12/2026) [decidido]
+
+- **Por quê:** o agendamento do GitHub Actions atrasava até 8 horas (a
+  sincronização das 08:30 rodava por volta das 16:30) e às vezes pulava
+  execuções. A notificação dependia dele, então chegava fora de hora ou não
+  chegava.
+- **Agora:** o `pg_cron` do projeto oficial dispara a Edge Function
+  `pluggy-sync` às 08:30 e 21:30 de Brasília (11:30 e 00:30 UTC), via `pg_net`
+  (o banco só enfileira o pedido HTTP; um processo de fundo faz a chamada).
+  Migration `20261206000003`, função `privado.disparar_sincronizacao()` num
+  schema fora da API, sem permissão para anon, authenticated nem service_role.
+- **Segredos:** o endereço da função e o segredo de disparo ficam no Vault
+  (`pluggy_sync_url`, `pluggy_sync_secret`), nunca no repositório. O segredo do
+  agendamento é próprio (`SYNC_SECRET_CRON` na função, mínimo de 32
+  caracteres); o `SYNC_SECRET` antigo continua valendo para o disparo manual
+  pelo GitHub (`sync.yml` ficou só com `workflow_dispatch`). O ambiente de
+  testes recebe a mesma migration, mas sem os segredos no Vault o disparo não
+  faz nada: ele continua sem falar com a Pluggy.
+- **Custo:** 2 disparos por dia, cada um um INSERT na fila do `pg_net` e uma
+  chamada HTTP; a função roda uns 20 s, como antes. O histórico do `pg_cron` é
+  apagado toda semana (mais de 30 dias). A leitura na Pluggy é gratuita e o
+  número de sincronizações é o mesmo de antes.
+- **Diagnóstico das notificações:** a resposta da função passa a trazer, em
+  `push`, o código HTTP de cada envio que falhou (`codigos`) e
+  `sem_chaves_vapid` quando faltam as chaves. Só números.
+- **Acentos:** todo texto visível do app ganhou acentos (Finanças, Configuração,
+  transação...), inclusive o nome do app instalado e o texto das notificações.
+  Comentários de código, valores do banco e identificadores continuam sem
+  acento. As mensagens de erro geradas pelo banco (`raise exception`) seguem sem
+  acento por enquanto.

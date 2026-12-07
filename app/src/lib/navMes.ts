@@ -11,12 +11,12 @@ export function deslocarMeses(ciclo: string, meses: number): string {
 export function htmlNavMes(titulo: string, ciclo: string): string {
   return `
     <div class="nav-mes">
-      <button type="button" id="btn-mes-anterior" aria-label="Mes anterior">&lsaquo;</button>
+      <button type="button" id="btn-mes-anterior" aria-label="Mês anterior">&lsaquo;</button>
       <label class="titulo-mes">
         <h1>${titulo} <span class="seta-mes" aria-hidden="true">&#9662;</span></h1>
-        <input type="month" id="seletor-mes" value="${ciclo.slice(0, 7)}" aria-label="Escolher mes">
+        <input type="month" id="seletor-mes" value="${ciclo.slice(0, 7)}" aria-label="Escolher mês">
       </label>
-      <button type="button" id="btn-mes-seguinte" aria-label="Mes seguinte">&rsaquo;</button>
+      <button type="button" id="btn-mes-seguinte" aria-label="Mês seguinte">&rsaquo;</button>
     </div>`;
 }
 

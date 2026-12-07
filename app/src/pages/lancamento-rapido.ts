@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabaseClient';
-import { todayISO } from '../lib/format';
+import { rotuloMeio, todayISO } from '../lib/format';
 
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa' };
 
@@ -20,17 +20,17 @@ export async function renderLancamentoRapido(page: HTMLElement): Promise<void> {
   }
 
   if (!categorias || categorias.length === 0) {
-    page.innerHTML = `<p>Nenhuma categoria cadastrada ainda. Cadastre pelo menos uma em Configuracao.</p>`;
+    page.innerHTML = `<p>Nenhuma categoria cadastrada ainda. Cadastre pelo menos uma em Configuração.</p>`;
     return;
   }
 
   page.innerHTML = `
-    <h1>Lancamento rapido</h1>
+    <h1>Lançamento rápido</h1>
     <form id="form-avulso" class="form">
       <label>Valor
         <input type="number" name="valor" inputmode="decimal" step="0.01" min="0.01" required autofocus>
       </label>
-      <label>Descricao
+      <label>Descrição
         <input type="text" name="descricao" required>
       </label>
       <label>Categoria
@@ -40,7 +40,7 @@ export async function renderLancamentoRapido(page: HTMLElement): Promise<void> {
       </label>
       <label>Meio de pagamento
         <select name="meio_pagamento" required>
-          ${MEIOS.map((m) => `<option value="${m}">${m}</option>`).join('')}
+          ${MEIOS.map((m) => `<option value="${m}">${rotuloMeio(m)}</option>`).join('')}
         </select>
       </label>
       <label>Data
@@ -75,7 +75,7 @@ export async function renderLancamentoRapido(page: HTMLElement): Promise<void> {
       msg.textContent = `Erro: ${insertError.message}`;
       msg.className = 'msg erro';
     } else {
-      msg.textContent = 'Lancamento salvo.';
+      msg.textContent = 'Lançamento salvo.';
       msg.className = 'msg sucesso';
       // Lancando varias compras atrasadas em sequencia, categoria, meio e data
       // costumam se repetir -- entao so limpa o que muda a cada compra. Trocar

@@ -4,7 +4,7 @@ import { navigate } from '../router';
 export async function renderLogin(root: HTMLElement): Promise<void> {
   root.innerHTML = `
     <div class="auth-screen">
-      <h1>Financas</h1>
+      <h1>Finanças</h1>
       <form id="login-form" class="form">
         <label>E-mail<input type="email" name="email" required autocomplete="username"></label>
         <label>Senha<input type="password" name="password" required autocomplete="current-password"></label>
@@ -12,13 +12,13 @@ export async function renderLogin(root: HTMLElement): Promise<void> {
         <p class="msg erro" id="login-erro" hidden></p>
       </form>
       <form id="mfa-form" class="form" hidden>
-        <label>Codigo do autenticador<input type="text" name="codigo" inputmode="numeric" pattern="[0-9]*" required autocomplete="one-time-code"></label>
+        <label>Código do autenticador<input type="text" name="codigo" inputmode="numeric" pattern="[0-9]*" required autocomplete="one-time-code"></label>
         <button type="submit">Confirmar</button>
         <p class="msg erro" id="mfa-erro" hidden></p>
         <button type="button" class="btn-link" id="btn-trocar-conta">Entrar com outra conta</button>
       </form>
       <p class="msg erro" id="sem-mfa" hidden>
-        Esta conta ainda nao tem verificacao em duas etapas (MFA) e o app exige MFA para
+        Esta conta ainda não tem verificação em duas etapas (MFA) e o app exige MFA para
         mostrar os dados. Cadastre um fator TOTP pelo painel do Supabase (Authentication)
         e entre de novo.
       </p>
@@ -83,10 +83,19 @@ export async function renderLogin(root: HTMLElement): Promise<void> {
     const dados = new FormData(mfaForm);
     const codigo = String(dados.get('codigo'));
 
+    // listFactors consulta o servidor; se essa chamada falhar (rede, pagina
+    // recarregada pela atualizacao do app), usa os fatores que vieram com a
+    // propria sessao. A mensagem mostra o erro real em vez de "sem fator".
     const { data: factors, error: factorsError } = await supabase.auth.mfa.listFactors();
-    const factorId = factors?.totp?.[0]?.id;
-    if (factorsError || !factorId) {
-      mfaErro.textContent = 'Nenhum fator de MFA encontrado para esta conta.';
+    let factorId = factors?.totp?.[0]?.id;
+    if (!factorId) {
+      const { data: sessao } = await supabase.auth.getSession();
+      factorId = sessao.session?.user.factors?.find((f) => f.factor_type === 'totp' && f.status === 'verified')?.id;
+    }
+    if (!factorId) {
+      mfaErro.textContent = factorsError
+        ? `Não foi possível consultar o MFA (${factorsError.message}). Toque em "Entrar com outra conta" e entre de novo.`
+        : 'Nenhum fator de MFA encontrado para esta conta.';
       mfaErro.hidden = false;
       return;
     }

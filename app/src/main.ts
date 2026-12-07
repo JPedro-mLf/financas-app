@@ -19,22 +19,46 @@ escutarInstalacao();
 if (import.meta.env.VITE_ENDERECO_ANTIGO === '1') {
   document.body.insertAdjacentHTML(
     'afterbegin',
-    '<div class="faixa-ambiente">Endereco antigo · <a href="../">abra e instale pelo endereco principal</a></div>',
+    '<div class="faixa-ambiente">Endereço antigo · <a href="../">abra e instale pelo endereço principal</a></div>',
   );
 }
 
+// Ambiente de testes (/financas-app/teste/, ESPECIFICACAO.md 14.40): outro
+// projeto Supabase, com copia dos dados do oficial. O que muda aqui nao chega
+// ao app oficial.
+if (import.meta.env.VITE_AMBIENTE === 'teste') {
+  document.body.insertAdjacentHTML(
+    'afterbegin',
+    '<div class="faixa-ambiente faixa-teste">AMBIENTE DE TESTE · cópia dos dados · <a href="../">ir para o oficial</a></div>',
+  );
+}
+
+// Configuracao saiu da barra e virou a engrenagem no topo; o lugar ficou
+// para Parcelamentos, que junta o cadastro e a edicao (ESPECIFICACAO.md 14.40).
 const ABAS = [
-  { path: '/', label: 'Lancar' },
-  { path: '/parcelamento', label: 'Parcelar' },
+  { path: '/', label: 'Lançar' },
+  { path: '/parcelamento', label: 'Parcelas' },
   { path: '/ciclo', label: 'Ciclo' },
   { path: '/transacoes', label: 'Extrato' },
   { path: '/revisar', label: 'Revisar' },
   { path: '/resumo', label: 'Resumo' },
-  { path: '/config', label: 'Config' },
 ];
+
+const ENGRENAGEM = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor"
+  stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65
+  1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4
+  0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65
+  1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65
+  1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1
+  2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>`;
 
 function shell(root: HTMLElement, ativa: string): HTMLElement {
   root.innerHTML = `
+    <header class="topo-app">
+      <span class="topo-nome">Finanças</span>
+      <a href="#/config" class="engrenagem ${ativa === '/config' ? 'active' : ''}" aria-label="Configuração"
+        title="Configuração">${ENGRENAGEM}</a>
+    </header>
     <main id="page" class="page"></main>
     <nav class="tabbar">
       ${ABAS.map((a) => `<a href="#${a.path}" class="${a.path === ativa ? 'active' : ''}">${a.label}</a>`).join('')}
