@@ -46,10 +46,10 @@ export async function renderResumo(page: HTMLElement): Promise<void> {
     if (error) return null;
     const previsao = (data ?? []) as PrevisaoLinha[];
     return `
-      <h2>Previsao do horizonte</h2>
+      <h2>Previsão do horizonte</h2>
       ${
         previsao.length === 0
-          ? '<p>Sem previsao ainda -- registre um saldo apurado em Configuracao para comecar a projetar.</p>'
+          ? '<p>Sem previsão ainda -- registre um saldo apurado em Configuração para começar a projetar.</p>'
           : `<ul>${previsao.map((p) => `<li>${rotuloCiclo(p.ciclo)}: ${formatBRL(p.saldo_projetado)}${
               p.juros_cheque_especial
                 ? ` <span class="msg juros">(inclui ${formatBRL(-p.juros_cheque_especial)} de juros do cheque especial)</span>`
@@ -96,13 +96,13 @@ async function renderCiclo(page: HTMLElement, ciclo: string, cicloAtual: string,
     <section class="cartao">
       <p>Receitas: ${formatBRL(resumoTipado?.receitas)}</p>
       <p>Despesas: ${formatBRL(resumoTipado?.despesas)}</p>
-      <p><strong>Saldo do ciclo (so este mes): ${formatBRL(resumoTipado?.saldo)}</strong></p>
+      <p><strong>Saldo do ciclo (só este mês): ${formatBRL(resumoTipado?.saldo)}</strong></p>
       <p>Realizado: ${formatBRL((resumoTipado?.receitas_realizadas ?? 0) - (resumoTipado?.despesas_realizadas ?? 0))}</p>
       <p>Previsto: ${formatBRL((resumoTipado?.receitas_previstas ?? 0) - (resumoTipado?.despesas_previstas ?? 0))}</p>
       ${
         saldoAcumulado != null
-          ? `<p class="acumulado"><strong>Saldo acumulado ate aqui: ${formatBRL(saldoAcumulado)}</strong></p>`
-          : '<p class="msg">Sem saldo acumulado -- registre um saldo apurado em Configuracao.</p>'
+          ? `<p class="acumulado"><strong>Saldo acumulado até aqui: ${formatBRL(saldoAcumulado)}</strong></p>`
+          : '<p class="msg">Sem saldo acumulado -- registre um saldo apurado em Configuração.</p>'
       }
     </section>
 

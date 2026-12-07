@@ -1,7 +1,9 @@
 // Fase D -- ingestao Open Finance (ESPECIFICACAO.md 14.8, com as decisoes de
 // 14.16/14.17): sincronizacao diaria SEM webhook.
 //
-// Acionada pelo GitHub Actions (.github/workflows/sync.yml) com o cabecalho
+// Acionada pelo pg_cron do proprio banco (14.41, segredo SYNC_SECRET_CRON,
+// guardado tambem no Vault) ou a mao pelo GitHub Actions
+// (.github/workflows/sync.yml, segredo SYNC_SECRET), com o cabecalho
 // `x-sync-secret`, que so serve para DISPARAR a sincronizacao (nao le dados).
 // Somente leituras (GET) na Pluggy: nunca PATCH /items, nunca cria item.
 //
@@ -32,17 +34,20 @@ async function notificar(
   sql: postgres.Sql,
   uid: string,
   conteudo: { titulo: string; corpo: string; url: string; pendentes?: number },
-): Promise<Record<string, number>> {
+): Promise<Record<string, unknown>> {
   const publica = Deno.env.get('VAPID_PUBLIC_KEY');
   const privada = Deno.env.get('VAPID_PRIVATE_KEY');
   const assunto = Deno.env.get('VAPID_SUBJECT');
-  if (!publica || !privada || !assunto) return { aparelhos: 0, enviadas: 0, falhas: 0, removidas: 0 };
+  if (!publica || !privada || !assunto) return { aparelhos: 0, enviadas: 0, falhas: 0, removidas: 0, sem_chaves_vapid: 1 };
   webpush.setVapidDetails(assunto, publica, privada);
 
   const inscricoes = await sql`select id, endpoint, p256dh, auth from inscricoes_push where user_id = ${uid}`;
   let enviadas = 0;
   let falhas = 0;
   let removidas = 0;
+  // Codigo HTTP de cada falha (ex.: 403 = chave VAPID diferente da usada na
+  // inscricao), para diagnostico. So numeros.
+  const codigos: Record<string, number> = {};
   for (const i of inscricoes) {
     try {
       await webpush.sendNotification(
@@ -58,11 +63,12 @@ async function notificar(
         removidas++;
       } else {
         falhas++;
+        codigos[String(status ?? 'sem_status')] = (codigos[String(status ?? 'sem_status')] ?? 0) + 1;
         console.error(`push falhou: ${status ?? 'sem status'}`);
       }
     }
   }
-  return { aparelhos: inscricoes.length, enviadas, falhas, removidas };
+  return { aparelhos: inscricoes.length, enviadas, falhas, removidas, codigos };
 }
 
 type TransacaoPluggy = {
@@ -145,7 +151,9 @@ function meioInferido(tipoConta: string, t: TransacaoPluggy): string {
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return new Response('metodo nao permitido', { status: 405 });
   // Primeira instrucao: o segredo. Falhou -> 401 e nada acontece.
-  if (!mesmoSegredo(req.headers.get('x-sync-secret') ?? '', env('SYNC_SECRET'))) {
+  const recebido = req.headers.get('x-sync-secret') ?? '';
+  const doCron = Deno.env.get('SYNC_SECRET_CRON') ?? '';
+  if (!mesmoSegredo(recebido, env('SYNC_SECRET')) && !(doCron.length >= 32 && mesmoSegredo(recebido, doCron))) {
     return new Response('nao autorizado', { status: 401 });
   }
 
@@ -168,8 +176,8 @@ Deno.serve(async (req) => {
     // Modo teste das notificacoes (14.39): so envia, sem ler a Pluggy.
     if (corpo.testar_push === true) {
       const push = await notificar(sql, uid, {
-        titulo: 'Financas',
-        corpo: 'Teste: as notificacoes da sincronizacao estao funcionando.',
+        titulo: 'Finanças',
+        corpo: 'Teste: as notificações da sincronização estão funcionando.',
         url: './#/revisar',
       });
       return Response.json({ testar_push: true, push });
@@ -339,7 +347,7 @@ Deno.serve(async (req) => {
     }
     // Notificacao (14.39): so se entrou algo novo na fila de revisao. So
     // contagens no conteudo -- nunca valores ou descricoes.
-    let push: Record<string, number> | null = null;
+    let push: Record<string, unknown> | null = null;
     if (!simular) {
       const [{ novas_revisar, pendentes }] = await sql`
         select (select count(*)::int from v_para_revisar v join transacoes_bancarias t on t.id = v.id
@@ -347,8 +355,8 @@ Deno.serve(async (req) => {
                coalesce((select itens_para_revisar::int from v_resumo_banco where user_id = ${uid}), 0) as pendentes`;
       if (novas_revisar > 0) {
         push = await notificar(sql, uid, {
-          titulo: 'Financas',
-          corpo: `${novas_revisar} ${novas_revisar === 1 ? 'transacao nova' : 'transacoes novas'} para revisar · ${pendentes} na fila`,
+          titulo: 'Finanças',
+          corpo: `${novas_revisar} ${novas_revisar === 1 ? 'transação nova' : 'transações novas'} para revisar · ${pendentes} na fila`,
           url: './#/revisar',
           pendentes,
         });

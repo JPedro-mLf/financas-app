@@ -71,23 +71,23 @@ export async function renderParcelamento(page: HTMLElement): Promise<void> {
       ${formulario('form-novo', categorias)}
       <div id="projecao"></div>
       <div class="linha-controles">
-        <button type="button" class="btn-secundario" id="btn-projetar">Ver projecao</button>
+        <button type="button" class="btn-secundario" id="btn-projetar">Ver projeção</button>
         <button type="submit" form="form-novo" id="btn-salvar-novo">Salvar</button>
       </div>
       <p class="msg" id="msg-novo" hidden></p>
     </section>
 
     <section class="cartao resumo-parc">
-      <p>Neste mes (${esc(rotuloCiclo(cicloAtual))}): <strong>${formatBRL(totalMes)}</strong>
+      <p>Neste mês (${esc(rotuloCiclo(cicloAtual))}): <strong>${formatBRL(totalMes)}</strong>
         em ${doMes.length} ${doMes.length === 1 ? 'parcela' : 'parcelas'}</p>
-      <p class="msg">Depois deste mes ainda faltam ${formatBRL(totalFalta)}.</p>
+      <p class="msg">Depois deste mês ainda faltam ${formatBRL(totalFalta)}.</p>
     </section>
 
     <div class="filtros">
       <button type="button" class="chip" data-filtro="ativos">Ativos (${ativos.length})</button>
       <button type="button" class="chip" data-filtro="encerrados">Encerrados (${encerrados.length})</button>
     </div>
-    <input type="search" id="busca-parc" class="busca" placeholder="Buscar pela descricao" value="${esc(buscaAtual)}">
+    <input type="search" id="busca-parc" class="busca" placeholder="Buscar pela descrição" value="${esc(buscaAtual)}">
     <ul class="lista-parc" id="lista-parc"></ul>
   `;
 
@@ -134,7 +134,7 @@ function formulario(id: string, categorias: Categoria[], p?: Parcelamento): stri
   const hoje = todayISO();
   return `
     <form id="${id}" class="form">
-      <label>Descricao<input type="text" name="descricao" required maxlength="200" value="${esc(p?.descricao)}"></label>
+      <label>Descrição<input type="text" name="descricao" required maxlength="200" value="${esc(p?.descricao)}"></label>
       <label>Categoria
         <select name="categoria_id" required>
           ${categorias.map((c) => `<option value="${c.id}" ${c.id === p?.categoria_id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}
@@ -167,15 +167,15 @@ function dadosDoForm(form: HTMLFormElement) {
 function itemHtml(p: Parcelamento, cicloAtual: string): string {
   let andamento: string;
   if (p.primeiro_ciclo > cicloAtual) {
-    andamento = `Comeca em ${esc(rotuloCiclo(p.primeiro_ciclo))} e termina em ${esc(rotuloCiclo(p.ultimo_ciclo))}`;
+    andamento = `Começa em ${esc(rotuloCiclo(p.primeiro_ciclo))} e termina em ${esc(rotuloCiclo(p.ultimo_ciclo))}`;
   } else if (p.ultimo_ciclo < cicloAtual) {
     andamento = `Terminou em ${esc(rotuloCiclo(p.ultimo_ciclo))}`;
   } else {
-    andamento = `Parcela ${p.parcela_atual} de ${p.num_parcelas} neste mes · ${
-      p.ultimo_ciclo === cicloAtual ? 'e a ultima' : `termina em ${esc(rotuloCiclo(p.ultimo_ciclo))}`
+    andamento = `Parcela ${p.parcela_atual} de ${p.num_parcelas} neste mês · ${
+      p.ultimo_ciclo === cicloAtual ? 'é a última' : `termina em ${esc(rotuloCiclo(p.ultimo_ciclo))}`
     }`;
   }
-  const falta = p.valor_restante > 0 ? `<p class="msg">Depois deste mes faltam ${formatBRL(p.valor_restante)}</p>` : '';
+  const falta = p.valor_restante > 0 ? `<p class="msg">Depois deste mês faltam ${formatBRL(p.valor_restante)}</p>` : '';
   const conferidas =
     p.conferidas > 0
       ? `<p class="msg">${p.conferidas} ${p.conferidas === 1 ? 'parcela conferida' : 'parcelas conferidas'} com o banco</p>`
@@ -221,12 +221,12 @@ function abrirEdicao(page: HTMLElement, li: HTMLLIElement, p: Parcelamento, cate
     e.preventDefault();
     const dados = dadosDoForm(form);
     if (!dados.descricao || !(dados.valor_parcela > 0) || !(dados.num_parcelas >= 1)) {
-      mostrar('Preencha descricao, valor e quantidade.', false);
+      mostrar('Preencha descrição, valor e quantidade.', false);
       return;
     }
     // O banco ja conferiu parcelas deste parcelamento: nao da para ter menos.
     if (dados.num_parcelas < p.conferidas) {
-      mostrar(`O banco ja conferiu ${p.conferidas} parcelas; a quantidade nao pode ser menor que isso.`, false);
+      mostrar(`O banco já conferiu ${p.conferidas} parcelas; a quantidade não pode ser menor que isso.`, false);
       return;
     }
     const botao = area.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -243,7 +243,7 @@ function abrirEdicao(page: HTMLElement, li: HTMLLIElement, p: Parcelamento, cate
   area.querySelector('.btn-excluir')!.addEventListener('click', async (e) => {
     const aviso =
       p.conferidas > 0
-        ? `\n\n${p.conferidas} ${p.conferidas === 1 ? 'transacao do banco ligada a ele volta' : 'transacoes do banco ligadas a ele voltam'} para a tela Revisar.`
+        ? `\n\n${p.conferidas} ${p.conferidas === 1 ? 'transação do banco ligada a ele volta' : 'transações do banco ligadas a ele voltam'} para a tela Revisar.`
         : '';
     const botao = e.currentTarget as HTMLButtonElement; // vira null depois do await
     if (!window.confirm(`Excluir "${p.descricao}"? As parcelas somem de todos os meses.${aviso}`)) return;
@@ -284,7 +284,7 @@ function ligarNovo(page: HTMLElement): void {
     }
     const { data: cicloBase, error } = await supabase.rpc('ciclo_caixa', { d: dados.data_compra, meio: dados.meio_pagamento });
     if (error || !cicloBase) {
-      projecaoEl.innerHTML = `<p class="msg erro">Erro ao calcular projecao: ${esc(error?.message)}</p>`;
+      projecaoEl.innerHTML = `<p class="msg erro">Erro ao calcular projeção: ${esc(error?.message)}</p>`;
       return;
     }
     const base = new Date(`${cicloBase}T00:00:00`);

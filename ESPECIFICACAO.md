@@ -2153,3 +2153,34 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
   - **Dia do salário continua fixo** (penúltimo dia do mês; sábado/domingo,
     sexta antes). A tela mostra a regra. Torná-la configurável fica para a
     replicação do app para outras pessoas: muda o recorte de todos os meses.
+
+### 14.41 Agendamento no Supabase, acentos e diagnóstico das notificações (06/12/2026) [decidido]
+
+- **Por quê:** o agendamento do GitHub Actions atrasava até 8 horas (a
+  sincronização das 08:30 rodava por volta das 16:30) e às vezes pulava
+  execuções. A notificação dependia dele, então chegava fora de hora ou não
+  chegava.
+- **Agora:** o `pg_cron` do projeto oficial dispara a Edge Function
+  `pluggy-sync` às 08:30 e 21:30 de Brasília (11:30 e 00:30 UTC), via `pg_net`
+  (o banco só enfileira o pedido HTTP; um processo de fundo faz a chamada).
+  Migration `20261206000003`, função `privado.disparar_sincronizacao()` num
+  schema fora da API, sem permissão para anon, authenticated nem service_role.
+- **Segredos:** o endereço da função e o segredo de disparo ficam no Vault
+  (`pluggy_sync_url`, `pluggy_sync_secret`), nunca no repositório. O segredo do
+  agendamento é próprio (`SYNC_SECRET_CRON` na função, mínimo de 32
+  caracteres); o `SYNC_SECRET` antigo continua valendo para o disparo manual
+  pelo GitHub (`sync.yml` ficou só com `workflow_dispatch`). O ambiente de
+  testes recebe a mesma migration, mas sem os segredos no Vault o disparo não
+  faz nada: ele continua sem falar com a Pluggy.
+- **Custo:** 2 disparos por dia, cada um um INSERT na fila do `pg_net` e uma
+  chamada HTTP; a função roda uns 20 s, como antes. O histórico do `pg_cron` é
+  apagado toda semana (mais de 30 dias). A leitura na Pluggy é gratuita e o
+  número de sincronizações é o mesmo de antes.
+- **Diagnóstico das notificações:** a resposta da função passa a trazer, em
+  `push`, o código HTTP de cada envio que falhou (`codigos`) e
+  `sem_chaves_vapid` quando faltam as chaves. Só números.
+- **Acentos:** todo texto visível do app ganhou acentos (Finanças, Configuração,
+  transação...), inclusive o nome do app instalado e o texto das notificações.
+  Comentários de código, valores do banco e identificadores continuam sem
+  acento. As mensagens de erro geradas pelo banco (`raise exception`) seguem sem
+  acento por enquanto.

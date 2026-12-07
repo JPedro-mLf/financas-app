@@ -34,8 +34,8 @@ export default defineConfig(({ command }) => ({
         // id fixo: o Android/Chrome trata como o mesmo app mesmo se o
         // start_url mudar. O endereco antigo tem id proprio.
         id: ambienteTeste ? '/financas-app/teste/' : enderecoAntigo ? '/financas-app/v2/' : '/financas-app/',
-        name: ambienteTeste ? 'Financas TESTE' : 'Financas',
-        short_name: ambienteTeste ? 'Fin TESTE' : 'Financas',
+        name: ambienteTeste ? 'Finanças TESTE' : 'Finanças',
+        short_name: ambienteTeste ? 'Fin TESTE' : 'Finanças',
         description: 'Controle financeiro pessoal',
         lang: 'pt-BR',
         start_url: '.',
@@ -53,7 +53,7 @@ export default defineConfig(({ command }) => ({
         ],
         // Atalhos ao segurar o icone (Android).
         shortcuts: [
-          { name: 'Lancar', short_name: 'Lancar', url: './#/', icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }] },
+          { name: 'Lançar', short_name: 'Lançar', url: './#/', icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }] },
           { name: 'Revisar', short_name: 'Revisar', url: './#/revisar', icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }] },
           { name: 'Resumo', short_name: 'Resumo', url: './#/resumo', icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }] },
         ],

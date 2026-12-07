@@ -19,7 +19,7 @@ escutarInstalacao();
 if (import.meta.env.VITE_ENDERECO_ANTIGO === '1') {
   document.body.insertAdjacentHTML(
     'afterbegin',
-    '<div class="faixa-ambiente">Endereco antigo · <a href="../">abra e instale pelo endereco principal</a></div>',
+    '<div class="faixa-ambiente">Endereço antigo · <a href="../">abra e instale pelo endereço principal</a></div>',
   );
 }
 
@@ -29,14 +29,14 @@ if (import.meta.env.VITE_ENDERECO_ANTIGO === '1') {
 if (import.meta.env.VITE_AMBIENTE === 'teste') {
   document.body.insertAdjacentHTML(
     'afterbegin',
-    '<div class="faixa-ambiente faixa-teste">AMBIENTE DE TESTE · copia dos dados · <a href="../">ir para o oficial</a></div>',
+    '<div class="faixa-ambiente faixa-teste">AMBIENTE DE TESTE · cópia dos dados · <a href="../">ir para o oficial</a></div>',
   );
 }
 
 // Configuracao saiu da barra e virou a engrenagem no topo; o lugar ficou
 // para Parcelamentos, que junta o cadastro e a edicao (ESPECIFICACAO.md 14.40).
 const ABAS = [
-  { path: '/', label: 'Lancar' },
+  { path: '/', label: 'Lançar' },
   { path: '/parcelamento', label: 'Parcelas' },
   { path: '/ciclo', label: 'Ciclo' },
   { path: '/transacoes', label: 'Extrato' },
@@ -55,9 +55,9 @@ const ENGRENAGEM = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden=
 function shell(root: HTMLElement, ativa: string): HTMLElement {
   root.innerHTML = `
     <header class="topo-app">
-      <span class="topo-nome">Financas</span>
-      <a href="#/config" class="engrenagem ${ativa === '/config' ? 'active' : ''}" aria-label="Configuracao"
-        title="Configuracao">${ENGRENAGEM}</a>
+      <span class="topo-nome">Finanças</span>
+      <a href="#/config" class="engrenagem ${ativa === '/config' ? 'active' : ''}" aria-label="Configuração"
+        title="Configuração">${ENGRENAGEM}</a>
     </header>
     <main id="page" class="page"></main>
     <nav class="tabbar">

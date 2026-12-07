@@ -10,7 +10,7 @@ self.addEventListener('push', (event) => {
     dados = {};
   }
   const tarefas = [
-    self.registration.showNotification(dados.titulo || 'Financas', {
+    self.registration.showNotification(dados.titulo || 'Finanças', {
       body: dados.corpo || '',
       icon: 'pwa-192x192.png',
       badge: 'pwa-64x64.png',

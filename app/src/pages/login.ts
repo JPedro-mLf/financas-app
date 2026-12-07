@@ -4,7 +4,7 @@ import { navigate } from '../router';
 export async function renderLogin(root: HTMLElement): Promise<void> {
   root.innerHTML = `
     <div class="auth-screen">
-      <h1>Financas</h1>
+      <h1>Finanças</h1>
       <form id="login-form" class="form">
         <label>E-mail<input type="email" name="email" required autocomplete="username"></label>
         <label>Senha<input type="password" name="password" required autocomplete="current-password"></label>
@@ -12,13 +12,13 @@ export async function renderLogin(root: HTMLElement): Promise<void> {
         <p class="msg erro" id="login-erro" hidden></p>
       </form>
       <form id="mfa-form" class="form" hidden>
-        <label>Codigo do autenticador<input type="text" name="codigo" inputmode="numeric" pattern="[0-9]*" required autocomplete="one-time-code"></label>
+        <label>Código do autenticador<input type="text" name="codigo" inputmode="numeric" pattern="[0-9]*" required autocomplete="one-time-code"></label>
         <button type="submit">Confirmar</button>
         <p class="msg erro" id="mfa-erro" hidden></p>
         <button type="button" class="btn-link" id="btn-trocar-conta">Entrar com outra conta</button>
       </form>
       <p class="msg erro" id="sem-mfa" hidden>
-        Esta conta ainda nao tem verificacao em duas etapas (MFA) e o app exige MFA para
+        Esta conta ainda não tem verificação em duas etapas (MFA) e o app exige MFA para
         mostrar os dados. Cadastre um fator TOTP pelo painel do Supabase (Authentication)
         e entre de novo.
       </p>
@@ -94,7 +94,7 @@ export async function renderLogin(root: HTMLElement): Promise<void> {
     }
     if (!factorId) {
       mfaErro.textContent = factorsError
-        ? `Nao foi possivel consultar o MFA (${factorsError.message}). Toque em "Entrar com outra conta" e entre de novo.`
+        ? `Não foi possível consultar o MFA (${factorsError.message}). Toque em "Entrar com outra conta" e entre de novo.`
         : 'Nenhum fator de MFA encontrado para esta conta.';
       mfaErro.hidden = false;
       return;

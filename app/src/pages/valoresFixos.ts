@@ -53,12 +53,12 @@ export async function montarValoresFixos(cartao: HTMLElement, cicloAtual: string
 
   cartao.innerHTML = `
     <h2>Valores fixos</h2>
-    <p class="msg">Salario, almoco, assinaturas e contas que se repetem todo mes. Mudar um valor vale
-      a partir do mes que voce escolher; os meses anteriores ficam como estavam.</p>
-    <p class="msg">O salario cai no penultimo dia do mes (sabado ou domingo: na sexta antes), e cada mes do
-      app vai de um salario ate a vespera do proximo. Essa regra ainda e fixa.</p>
+    <p class="msg">Salário, almoço, assinaturas e contas que se repetem todo mês. Mudar um valor vale
+      a partir do mês que você escolher; os meses anteriores ficam como estavam.</p>
+    <p class="msg">O salário cai no penúltimo dia do mês (sábado ou domingo: na sexta antes), e cada mês do
+      app vai de um salário até a véspera do próximo. Essa regra ainda é fixa.</p>
     ${receitas.length ? `<h3 class="subtitulo">Entradas</h3><ul class="lista-fixos">${receitas.map((f) => itemHtml(f, cicloAtual)).join('')}</ul>` : ''}
-    ${despesas.length ? `<h3 class="subtitulo">Saidas</h3><ul class="lista-fixos">${despesas.map((f) => itemHtml(f, cicloAtual)).join('')}</ul>` : ''}
+    ${despesas.length ? `<h3 class="subtitulo">Saídas</h3><ul class="lista-fixos">${despesas.map((f) => itemHtml(f, cicloAtual)).join('')}</ul>` : ''}
     ${vigentes.length ? '' : '<p class="msg">Nenhum valor fixo ainda.</p>'}
     ${
       encerrados.length
@@ -103,7 +103,7 @@ export async function montarValoresFixos(cartao: HTMLElement, cicloAtual: string
 }
 
 function quando(f: Fixo): string {
-  if (f.meio_pagamento === 'folha') return 'no dia do salario';
+  if (f.meio_pagamento === 'folha') return 'no dia do salário';
   if (f.meio_pagamento === 'credito') return `na fatura (compra todo dia ${f.dia_referencia})`;
   return `todo dia ${f.dia_referencia}`;
 }
@@ -111,11 +111,11 @@ function quando(f: Fixo): string {
 function itemHtml(f: Fixo, cicloAtual: string): string {
   const fim = f.ultimo_ciclo
     ? f.ultimo_ciclo < cicloAtual
-      ? `<p class="msg">Encerrado: ultimo mes foi ${esc(rotuloCiclo(f.ultimo_ciclo))}. Se voltar a existir, cadastre um novo
-          (assim os meses em que ele nao existiu continuam sem ele).</p>`
+      ? `<p class="msg">Encerrado: último mês foi ${esc(rotuloCiclo(f.ultimo_ciclo))}. Se voltar a existir, cadastre um novo
+          (assim os meses em que ele não existiu continuam sem ele).</p>`
       : `<p class="msg aviso">Termina em ${esc(rotuloCiclo(f.ultimo_ciclo))}</p>`
     : '';
-  const inicio = f.primeiro_ciclo > cicloAtual ? `<p class="msg aviso">Comeca em ${esc(rotuloCiclo(f.primeiro_ciclo))}</p>` : '';
+  const inicio = f.primeiro_ciclo > cicloAtual ? `<p class="msg aviso">Começa em ${esc(rotuloCiclo(f.primeiro_ciclo))}</p>` : '';
   return `
     <li data-id="${f.id}">
       <div class="linha-topo">
@@ -156,17 +156,17 @@ function abrirEdicao(li: HTMLLIElement, f: Fixo, cicloAtual: string, categorias:
       ${ehSalario ? '<p class="msg">Valor bruto: os descontos em folha (abaixo, nesta tela) saem dele.</p>' : ''}
       ${
         f.estimado
-          ? '<p class="msg">E um teto de gasto: o valor novo vale a partir deste mes.</p>'
+          ? '<p class="msg">É um teto de gasto: o valor novo vale a partir deste mês.</p>'
           : `<label>Valor novo vale a partir de
               <input type="month" name="a_partir" value="${mes(maior(cicloAtual, f.primeiro_ciclo))}" min="${mes(f.primeiro_ciclo)}" required>
             </label>`
       }
-      <label>Descricao<input type="text" name="descricao" maxlength="200" value="${esc(f.descricao)}" required></label>
+      <label>Descrição<input type="text" name="descricao" maxlength="200" value="${esc(f.descricao)}" required></label>
       <label>Categoria<select name="categoria_id" required>${opcoesCategoria(categorias, f.tipo, f.categoria_id, f.categoria_nome)}</select></label>
       ${
         f.meio_pagamento === 'folha'
           ? ''
-          : `<label>Dia do mes<input type="number" name="dia" min="1" max="31" step="1" inputmode="numeric" value="${f.dia_referencia}" required></label>`
+          : `<label>Dia do mês<input type="number" name="dia" min="1" max="31" step="1" inputmode="numeric" value="${f.dia_referencia}" required></label>`
       }
       <div class="linha-controles">
         <button type="submit">Salvar</button>
@@ -181,7 +181,7 @@ function abrirEdicao(li: HTMLLIElement, f: Fixo, cicloAtual: string, categorias:
             <label>Deixa de existir a partir de
               <input type="month" name="encerrar_em" value="${mes(sugestaoEncerrar)}" min="${mes(minimoEncerrar)}">
             </label>
-            <p class="msg">O ultimo mes dele sera o anterior ao escolhido. Os meses passados continuam no historico.</p>
+            <p class="msg">O último mês dele será o anterior ao escolhido. Os meses passados continuam no histórico.</p>
             <button type="button" class="btn-perigo btn-encerrar">Encerrar</button>
           </details>`
     }
@@ -205,7 +205,7 @@ function abrirEdicao(li: HTMLLIElement, f: Fixo, cicloAtual: string, categorias:
     const categoria = String(d.get('categoria_id') ?? '');
     const dia = d.get('dia') == null ? f.dia_referencia : Number(d.get('dia'));
     if (!(valor > 0) || !descricao || !(dia >= 1 && dia <= 31)) {
-      erro('Confira valor, descricao e dia.');
+      erro('Confira valor, descrição e dia.');
       return;
     }
     const botao = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -215,7 +215,7 @@ function abrirEdicao(li: HTMLLIElement, f: Fixo, cicloAtual: string, categorias:
       const aPartir = f.estimado ? cicloAtual : cicloDoMes(String(d.get('a_partir') ?? ''));
       if (!aPartir || aPartir < f.primeiro_ciclo) {
         botao.disabled = false;
-        erro('Escolha o mes a partir do qual vale o valor novo.');
+        erro('Escolha o mês a partir do qual vale o valor novo.');
         return;
       }
       const { error: e1 } = await supabase.rpc('alterar_valor_recorrente', { p_id: f.id, p_valor: valor, p_a_partir: aPartir });
@@ -244,7 +244,7 @@ function abrirEdicao(li: HTMLLIElement, f: Fixo, cicloAtual: string, categorias:
     const campo = area.querySelector<HTMLInputElement>('input[name="encerrar_em"]')!;
     const aPartir = cicloDoMes(campo.value);
     if (!aPartir) {
-      erro('Escolha o mes.');
+      erro('Escolha o mês.');
       return;
     }
     const ultimo = rotuloCiclo(deslocarMeses(aPartir, -1));
@@ -253,7 +253,7 @@ function abrirEdicao(li: HTMLLIElement, f: Fixo, cicloAtual: string, categorias:
       erro(`Escolha ${rotuloCiclo(minimoEncerrar)} ou depois.`);
       return;
     }
-    if (!window.confirm(`Encerrar "${f.descricao}"? O ultimo mes dele sera ${ultimo}.`)) return;
+    if (!window.confirm(`Encerrar "${f.descricao}"? O último mês dele será ${ultimo}.`)) return;
     botao.disabled = true;
     const { error: e3 } = await supabase.rpc('encerrar_recorrente', { p_id: f.id, p_a_partir: aPartir });
     if (e3) {
@@ -275,10 +275,10 @@ function montarNovo(
   area.innerHTML = `
     <form class="form form-novo-fixo">
       <h3 class="subtitulo">Novo valor fixo</h3>
-      <label>Descricao<input type="text" name="descricao" maxlength="200" required></label>
+      <label>Descrição<input type="text" name="descricao" maxlength="200" required></label>
       <label>Tipo
         <select name="tipo">
-          <option value="despesa">Saida</option>
+          <option value="despesa">Saída</option>
           <option value="receita">Entrada</option>
         </select>
       </label>
@@ -287,9 +287,9 @@ function montarNovo(
         <select name="meio_pagamento">${MEIOS.map((m) => `<option value="${m}">${rotuloMeio(m)}</option>`).join('')}</select>
       </label>
       <label>Valor (R$)<input type="number" name="valor" step="0.01" min="0.01" inputmode="decimal" required></label>
-      <label class="campo-dia">Dia do mes<input type="number" name="dia" min="1" max="31" step="1" inputmode="numeric" value="10" required></label>
-      <label>Comeca em<input type="month" name="inicio" value="${mes(cicloAtual)}" required></label>
-      <label class="linha-check"><input type="checkbox" name="estimado"> E um teto de gasto (ex.: mercado do mes), nao uma conta exata</label>
+      <label class="campo-dia">Dia do mês<input type="number" name="dia" min="1" max="31" step="1" inputmode="numeric" value="10" required></label>
+      <label>Começa em<input type="month" name="inicio" value="${mes(cicloAtual)}" required></label>
+      <label class="linha-check"><input type="checkbox" name="estimado"> É um teto de gasto (ex.: mercado do mês), não uma conta exata</label>
       <div class="linha-controles">
         <button type="submit">Salvar</button>
         <button type="button" class="btn-secundario btn-cancelar">Cancelar</button>
@@ -326,7 +326,7 @@ function montarNovo(
       msg.className = 'msg erro msg-novo-fixo';
     };
     if (!inicio || !(valor > 0) || !(dia >= 1 && dia <= 31) || !catSel.value) {
-      erro('Confira descricao, categoria, valor, dia e mes de inicio.');
+      erro('Confira descrição, categoria, valor, dia e mês de início.');
       return;
     }
     const botao = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
@@ -336,7 +336,7 @@ function montarNovo(
     const { data: dataInicio, error: e1 } = await supabase.rpc('primeiro_dia_do_ciclo_caixa', { p_ciclo: inicio, p_meio: meio });
     if (e1 || !dataInicio) {
       botao.disabled = false;
-      erro(`Erro: ${e1?.message ?? 'configuracao do ciclo nao encontrada'}`);
+      erro(`Erro: ${e1?.message ?? 'configuração do ciclo não encontrada'}`);
       return;
     }
     const { error: e2 } = await supabase.from('recorrentes').insert({
