@@ -16,10 +16,11 @@
 //   - Escreve direto no Postgres (SUPABASE_DB_URL, injetada pelo runtime), sem
 //     depender das chaves da API.
 //
-// Corpo (opcional): { "dias": 14, "simular": false, "testar_push": false }
+// Corpo (opcional): { "dias": 14, "simular": false, "testar_push": false, "user_id": "..." }
 //   dias        -- janela relida por conta (1..400). Diario: 14; importacao: 365.
 //   simular     -- conta o que seria gravado, sem gravar nada (Portao G).
 //   testar_push -- so envia uma notificacao de teste aos aparelhos inscritos.
+//   user_id     -- com testar_push, vindo do app: precisa ser o OWNER_USER_ID.
 
 import postgres from 'npm:postgres@3.4.5';
 import webpush from 'npm:web-push@3.6.7';
@@ -53,7 +54,7 @@ async function notificar(
       await webpush.sendNotification(
         { endpoint: i.endpoint, keys: { p256dh: i.p256dh, auth: i.auth } },
         JSON.stringify(conteudo),
-        { TTL: 12 * 3600, urgency: 'normal' },
+        { TTL: 12 * 3600, urgency: 'high' },
       );
       enviadas++;
     } catch (e) {
@@ -175,6 +176,11 @@ Deno.serve(async (req) => {
   try {
     // Modo teste das notificacoes (14.39): so envia, sem ler a Pluggy.
     if (corpo.testar_push === true) {
+      // Pedido do app (testar_notificacao): so o dono recebe o teste e ve as
+      // contagens; outro usuario recebe 403 sem envio.
+      if (corpo.user_id !== undefined && corpo.user_id !== uid) {
+        return new Response('so o dono pode testar', { status: 403 });
+      }
       const push = await notificar(sql, uid, {
         titulo: 'Finanças',
         corpo: 'Teste: as notificações da sincronização estão funcionando.',
