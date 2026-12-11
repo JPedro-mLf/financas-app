@@ -2184,3 +2184,54 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
   Comentários de código, valores do banco e identificadores continuam sem
   acento. As mensagens de erro geradas pelo banco (`raise exception`) seguem sem
   acento por enquanto.
+
+### 14.42 Teste de notificação pelo servidor e aparelhos inscritos (10/12/2026) [decidido]
+
+- **Por quê:** o servidor enviava (o serviço de push respondia 201) e o
+  celular, um Samsung com o app instalado pelo Samsung Internet, não mostrava
+  nada. O botão "Testar" só simulava no próprio aparelho e não mostrava
+  problema de entrega.
+- **Prioridade alta:** a `pluggy-sync` envia com `Urgency: high` (antes
+  `normal`, que o Android pode segurar com a tela apagada). TTL continua 12 h.
+- **Testar de verdade:** `testar_notificacao()` (SECURITY DEFINER, MFA na
+  primeira linha, só para quem tem aparelho inscrito, um teste por minuto)
+  enfileira pelo `privado.disparar_sincronizacao` o corpo
+  `{"testar_push": true}`: a função envia sem ler a Pluggy.
+  `resultado_teste_notificacao()` devolve só a situação e as contagens
+  (aparelhos, enviadas, falhas, códigos). No ambiente de testes devolve null
+  (sem segredos no Vault) e a tela diz que ali não há envio. Controle em
+  `privado.testes_push`, fora da API.
+- **Aparelhos:** `inscricoes_push` ganhou `aparelho` (rótulo navegador ·
+  sistema, nada pessoal) e `confirmada_em`. Ao abrir o app, se a permissão já
+  foi dada, ele reconfirma a inscrição (cria de novo se sumiu; apaga a antiga
+  se o navegador trocou o endereço). A Configuração lista os aparelhos e tem um
+  passo a passo "Não chegou?" (permissão do navegador, notificações do Android,
+  suspensão de apps da Samsung, instalar pelo Chrome).
+- **Revisão independente (corrigido antes de publicar):** a função só envia o
+  teste se quem pediu for o dono (`user_id` no corpo = `OWNER_USER_ID`, senão
+  403); trava por usuário (`pg_advisory_xact_lock`) contra pedidos
+  simultâneos; a reconfirmação ao abrir nunca cria inscrição nova (respeita o
+  "Desativar"); chave do `localStorage` separada por app (oficial e testes
+  dividem a origem); mensagens para inscrição vencida e servidor sem chaves.
+- **Cadastro aberto (achado em 10/12/2026):** os dois projetos aceitam criar
+  conta pela API de login (a chave pública está no app). Só existe a conta do
+  dono e o RLS + MFA isolam qualquer outra, mas o certo é desligar "Allow new
+  users to sign up" no painel do Supabase (Authentication) nos dois projetos.
+- **Samsung Internet:** suporta Web Push e usa o mesmo serviço do Google
+  (FCM). Em celular Samsung a entrega depende de o navegador não estar em
+  "Apps em suspensão"/"suspensão profunda". Desde 2026 a instalação de PWA pelo
+  Samsung Internet está instável (Play Protect); o Chrome é o caminho mais
+  previsível.
+
+**Saldos pela Pluggy (pesquisa, sem mudança ainda).** A Pluggy atualiza o saldo
+das contas a cada atualização do item (Meu Pluggy: a cada 24 h, horário dela).
+O que é semanal é a lista/detalhes das contas, identidade e detalhes de
+investimentos. A `pluggy-sync` já grava `balance` de cada conta em
+`contas_pluggy.saldo` (só o último valor, com `saldo_em` = hora da leitura, e o
+cartão no mesmo campo), mas nenhuma tela usa. Ideia registrada para depois:
+histórico diário por conta, conferência saldo real × previsto na data do dado
+do banco, e uma aba Poupança (contas conectadas hoje: BB, Bradesco, Nubank,
+PicPay e Santander; o BB substituiu o Inter, ver 14.x "Inter saiu do painel";
+o Bradesco tem uma poupança conectada sem movimento). Antes, decidir se a poupança sai do "Saldo de
+hoje" (a decisão registrada hoje é "Saldo de hoje" = contas corrente +
+poupança, sem cartões).

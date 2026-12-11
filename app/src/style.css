@@ -641,12 +641,14 @@ button:disabled {
 }
 
 details.encerrar,
-details.encerrados {
+details.encerrados,
+details.ajuda-notif {
   margin-top: 0.5rem;
 }
 
 details.encerrar summary,
-details.encerrados summary {
+details.encerrados summary,
+details.ajuda-notif summary {
   cursor: pointer;
   color: var(--cor-texto-fraco);
   font-size: 0.85rem;
@@ -677,4 +679,21 @@ details.encerrar[open] {
 .faixa-teste {
   background: #b388ff;
   color: #14072b;
+}
+
+/* Notificacoes (14.42): aparelhos inscritos e ajuda de entrega. */
+.lista-aparelhos {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  color: var(--cor-texto-fraco);
+}
+
+details.ajuda-notif ol {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
 }

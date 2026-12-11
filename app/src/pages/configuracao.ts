@@ -1,7 +1,14 @@
 import { supabase } from '../lib/supabaseClient';
-import { formatBRL, formatData, rotuloCiclo, todayISO } from '../lib/format';
+import { esc, formatBRL, formatData, rotuloCiclo, todayISO } from '../lib/format';
 import { instalar, situacaoInstalacao } from '../lib/instalar';
-import { ativarNotificacoes, desativarNotificacoes, estadoNotificacoes, testarNotificacao } from '../lib/notificacoes';
+import {
+  ativarNotificacoes,
+  desativarNotificacoes,
+  estadoNotificacoes,
+  listarAparelhos,
+  testarNotificacao,
+  type ResultadoTeste,
+} from '../lib/notificacoes';
 import { montarValoresFixos } from './valoresFixos';
 
 type Config = { dia_fechamento: number; dia_vencimento: number; horizonte_meses: number; taxa_cheque_especial: number };
@@ -162,8 +169,67 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
   });
 }
 
-// ESPECIFICACAO.md 14.39: aviso depois de cada sincronizacao com transacoes
-// novas para revisar (so contagens), e numero no icone.
+// ESPECIFICACAO.md 14.39/14.42: aviso depois de cada sincronizacao com
+// transacoes novas para revisar (so contagens). "Testar" pede ao servidor uma
+// notificacao de verdade, pelo mesmo caminho da sincronizacao.
+const AJUDA_ENTREGA = `
+  <details class="ajuda-notif">
+    <summary>Não chegou? O que conferir no celular</summary>
+    <ol>
+      <li>No navegador em que o app foi instalado (Samsung Internet ou Chrome): notificações de sites permitidas e
+        este site liberado. No Samsung Internet: Menu (≡) &gt; Configurações &gt; Notificações &gt; Gerenciar
+        notificações de sites.</li>
+      <li>Configurações do Android &gt; Notificações (ou Apps) &gt; o navegador, e o app Finanças se aparecer:
+        notificações ligadas.</li>
+      <li>Samsung: Configurações &gt; Bateria &gt; Limites de uso em segundo plano. Tire o navegador (e o
+        Finanças) de "Apps em suspensão" e "suspensão profunda" e coloque em "Apps que nunca entram em
+        suspensão". Em Apps &gt; navegador &gt; Bateria, escolha "Sem restrições".</li>
+      <li>Se mesmo assim não chegar, instale o app pelo Chrome e ative as notificações de novo por ele.</li>
+    </ol>
+  </details>`;
+
+function textoResultado(r: ResultadoTeste): { texto: string; ok: boolean } {
+  switch (r.tipo) {
+    case 'sem_envio':
+      return { texto: 'Este ambiente (testes) não envia notificações.', ok: false };
+    case 'erro':
+      return { texto: `Não foi possível testar: ${r.mensagem}`, ok: false };
+    case 'aguardando':
+      return { texto: 'O servidor ainda não respondeu. Aguarde um pouco e veja se a notificação chega.', ok: false };
+    case 'sem_chaves':
+      return { texto: 'O servidor está sem as chaves de notificação (VAPID) configuradas.', ok: false };
+    case 'enviada':
+      if (r.removidas > 0 && r.enviadas === 0) {
+        return { texto: 'A inscrição deste aparelho venceu e foi apagada no servidor. Desative e ative de novo.', ok: false };
+      }
+      if (r.enviadas > 0 && r.falhas === 0) {
+        return {
+          texto: `O servidor enviou para ${r.enviadas} ${r.enviadas === 1 ? 'aparelho' : 'aparelhos'} e o serviço de push aceitou. Se não aparecer em até 1 minuto, o bloqueio está no celular: veja "Não chegou?".`,
+          ok: true,
+        };
+      }
+      if (r.aparelhos === 0) return { texto: 'Nenhum aparelho inscrito no servidor. Desative e ative de novo.', ok: false };
+      return {
+        texto: `Enviadas: ${r.enviadas} de ${r.aparelhos}. Falhas: ${r.falhas}${r.codigos.length ? ` (código ${r.codigos.join(', ')})` : ''}. Desative e ative de novo neste aparelho.`,
+        ok: false,
+      };
+  }
+}
+
+const dia = (ts: string) => new Date(ts).toLocaleDateString('pt-BR');
+
+async function htmlAparelhos(): Promise<string> {
+  const aparelhos = await listarAparelhos();
+  if (!aparelhos.length) return '';
+  const itens = aparelhos
+    .map(
+      (a) =>
+        `<li>${esc(a.aparelho ?? 'Aparelho sem nome')}${a.este ? ' <strong>(este)</strong>' : ''} · ativado em ${dia(a.criada_em)}, última confirmação ${dia(a.confirmada_em)}</li>`,
+    )
+    .join('');
+  return `<p class="msg">Aparelhos que recebem os avisos:</p><ul class="lista-aparelhos">${itens}</ul>`;
+}
+
 async function montarNotificacoes(page: HTMLElement): Promise<void> {
   const cartao = page.querySelector<HTMLElement>('#cartao-notificacoes');
   if (!cartao) return;
@@ -183,19 +249,24 @@ async function montarNotificacoes(page: HTMLElement): Promise<void> {
              </div>`
           : `<p class="msg">Receba um aviso quando a sincronização trouxer transações novas para revisar. O aviso só mostra quantidades, nunca valores.</p>
              <button type="button" id="btn-ativar-notif">Ativar notificações</button>`;
-  cartao.innerHTML = `<h2>Notificações</h2>${corpo}<p class="msg erro" id="msg-notif" hidden></p>`;
+  const aparelhos = estado === 'sem_suporte' ? '' : await htmlAparelhos().catch(() => '');
+  cartao.innerHTML = `<h2>Notificações</h2>${corpo}<p class="msg" id="msg-notif" hidden></p>${aparelhos}${
+    estado === 'sem_suporte' ? '' : AJUDA_ENTREGA
+  }`;
 
-  const erro = (texto: string) => {
+  const aviso = (texto: string, ok: boolean) => {
     const p = cartao.querySelector<HTMLParagraphElement>('#msg-notif')!;
     p.textContent = texto;
+    p.className = ok ? 'msg sucesso' : 'msg erro';
     p.hidden = false;
   };
   cartao.querySelector<HTMLButtonElement>('#btn-ativar-notif')?.addEventListener('click', async (e) => {
-    (e.currentTarget as HTMLButtonElement).disabled = true;
+    const botao = e.currentTarget as HTMLButtonElement;
+    botao.disabled = true;
     const falha = await ativarNotificacoes();
     if (falha) {
-      erro(falha);
-      (e.currentTarget as HTMLButtonElement).disabled = false;
+      aviso(falha, false);
+      botao.disabled = false;
       return;
     }
     await montarNotificacoes(page);
@@ -204,8 +275,18 @@ async function montarNotificacoes(page: HTMLElement): Promise<void> {
     await desativarNotificacoes();
     await montarNotificacoes(page);
   });
-  cartao.querySelector<HTMLButtonElement>('#btn-testar-notif')?.addEventListener('click', () => {
-    void testarNotificacao().catch((x: Error) => erro(`Erro: ${x.message}`));
+  cartao.querySelector<HTMLButtonElement>('#btn-testar-notif')?.addEventListener('click', async (e) => {
+    const botao = e.currentTarget as HTMLButtonElement;
+    botao.disabled = true;
+    aviso('Pedindo ao servidor uma notificação de teste...', true);
+    try {
+      const r = textoResultado(await testarNotificacao());
+      aviso(r.texto, r.ok);
+    } catch (x) {
+      aviso(`Erro: ${(x as Error).message}`, false);
+    } finally {
+      botao.disabled = false;
+    }
   });
 }
 

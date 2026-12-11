@@ -11,6 +11,7 @@ import { renderConfiguracao } from './pages/configuracao';
 import { renderTransacoes } from './pages/transacoes';
 import { renderRevisar } from './pages/revisar';
 import { escutarInstalacao } from './lib/instalar';
+import { reconfirmarInscricao } from './lib/notificacoes';
 
 escutarInstalacao();
 
@@ -82,6 +83,9 @@ function autenticada(path: string, render: (page: HTMLElement) => void | Promise
       return;
     }
     await render(shell(root, path));
+    // Notificacoes ja permitidas: reconfirma a inscricao deste aparelho no
+    // servidor (uma vez por sessao, silencioso; ESPECIFICACAO.md 14.42).
+    void reconfirmarInscricao();
   });
 }
 
