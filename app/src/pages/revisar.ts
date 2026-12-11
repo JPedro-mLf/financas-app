@@ -33,6 +33,7 @@ type ItemRevisar = {
   categoria_sugerida_id: string | null;
   banco: string | null;
   conta_no_saldo: boolean;
+  da_poupanca: boolean;
 };
 
 type ItemRevisado = {
@@ -49,6 +50,7 @@ type ItemRevisado = {
   vinculado_a: string | null;
   categoria_id: string | null;
   categoria_nome: string | null;
+  da_poupanca: boolean;
 };
 
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa' };
@@ -200,7 +202,7 @@ async function renderEscopo(page: HTMLElement, escopo: Escopo, filtro: Filtro, l
     recorte(
       supabase
         .from('v_para_revisar')
-        .select('id, data, valor, sentido, descricao, tipo_conta, tipo_operacao, meio_inferido, parcela_numero, parcela_total, transferencia_propria, candidatos, categoria_sugerida_id, banco, conta_no_saldo'),
+        .select('id, data, valor, sentido, descricao, tipo_conta, tipo_operacao, meio_inferido, parcela_numero, parcela_total, transferencia_propria, candidatos, categoria_sugerida_id, banco, conta_no_saldo, da_poupanca'),
     )
       .order('data', { ascending: !porBanco })
       .order('descricao'),
@@ -208,7 +210,7 @@ async function renderEscopo(page: HTMLElement, escopo: Escopo, filtro: Filtro, l
       ? recorte(
           supabase
             .from('v_revisadas')
-            .select('id, data, valor, sentido, descricao, estado, vinculo_tipo, vinculo_automatico, removida_em, banco, vinculado_a, categoria_id, categoria_nome'),
+            .select('id, data, valor, sentido, descricao, estado, vinculo_tipo, vinculo_automatico, removida_em, banco, vinculado_a, categoria_id, categoria_nome, da_poupanca'),
         ).order('data', { ascending: !porBanco })
       : Promise.resolve({ data: [], error: null }),
     supabase.from('categorias').select('id, nome, tipo').eq('ativa', true).order('nome'),
@@ -388,6 +390,9 @@ function contar(itens: ItemRevisar[], f: Filtro): number {
 }
 
 function rotuloSituacao(i: ItemRevisar): string {
+  // Conta poupanca (14.43): entrou = Guardar; saiu = Resgate.
+  if (i.da_poupanca)
+    return `<span class="selo">poupança: ${i.sentido === 'receita' ? 'Guardar' : 'Resgate'} (ainda não conta)</span>`;
   if (i.candidatos.length > 0) return '<span class="selo selo-sugestao">sugestão</span>';
   if (i.conta_no_saldo) return '<span class="selo selo-saldo">já conta no saldo</span>';
   // Do proprio CPF sem par (14.37): nao conta; o motor espera 3 dias pelo par.
@@ -426,15 +431,22 @@ function renderItem(i: ItemRevisar, categorias: Categoria[]): string {
             </div>`
           : ''
       }
-      <div class="linha-controles">
-        <select class="categoria-revisar" aria-label="Categoria">
-          <option value="" ${i.categoria_sugerida_id ? '' : 'selected'} disabled>Categoria...</option>
-          ${opcoes}
-        </select>
-        <button type="button" class="btn-confirmar">Confirmar</button>
-        <button type="button" class="btn-secundario btn-ignorar">Ignorar</button>
-      </div>
-      ${BOTAO_OUTRO_LANCAMENTO}
+      ${
+        i.da_poupanca
+          ? `<div class="linha-controles">
+              <button type="button" class="btn-poupanca">Contar na poupança</button>
+              <button type="button" class="btn-secundario btn-ignorar">Ignorar</button>
+            </div>`
+          : `<div class="linha-controles">
+              <select class="categoria-revisar" aria-label="Categoria">
+                <option value="" ${i.categoria_sugerida_id ? '' : 'selected'} disabled>Categoria...</option>
+                ${opcoes}
+              </select>
+              <button type="button" class="btn-confirmar">Confirmar</button>
+              <button type="button" class="btn-secundario btn-ignorar">Ignorar</button>
+            </div>
+            ${BOTAO_OUTRO_LANCAMENTO}`
+      }
       <p class="msg msg-linha" hidden></p>
       <script type="application/json" class="dados-candidatos">${JSON.stringify(i.candidatos).replace(/</g, '\\u003c')}</script>
     </li>`;
@@ -510,7 +522,8 @@ const BOTAO_OUTRO_LANCAMENTO = `
 // Ajustar sem desfazer: so quando a transacao esta ligada a um lancamento
 // (a categoria de recorrente/parcelamento vale para a serie inteira).
 function renderAjuste(i: ItemRevisado, categorias: Categoria[]): string {
-  if (i.vinculo_tipo !== 'avulso' || i.estado === 'ignorada') return '';
+  // Poupanca (14.43): a categoria e sempre Guardar/Resgate (sinal contrario).
+  if (i.vinculo_tipo !== 'avulso' || i.estado === 'ignorada' || i.da_poupanca) return '';
   const opcoes = categorias
     .filter((c) => c.tipo === i.sentido)
     .map((c) => `<option value="${c.id}" ${c.id === i.categoria_id ? 'selected' : ''}>${escapar(c.nome)}</option>`)
@@ -523,7 +536,8 @@ function renderAjuste(i: ItemRevisado, categorias: Categoria[]): string {
 function renderRevisadas(itens: ItemRevisado[], categorias: Categoria[], agrupar = false): string {
   if (itens.length === 0) return '<p class="msg">Nada revisado aqui.</p>';
   return listaAgrupada(itens, agrupar, (i) => {
-        const como = i.estado === 'ignorada' ? 'Ignorada'
+        const como = i.da_poupanca && i.estado === 'ignorada' ? 'Só na poupança (não conta no disponível)'
+          : i.estado === 'ignorada' ? 'Ignorada'
           : i.estado === 'confirmada' ? 'Confirmada como lançamento'
           : `${i.vinculo_automatico ? 'Vinculada automaticamente' : 'Vinculada'} a ${rotuloVinculo(i)}${i.vinculado_a ? `: ${i.vinculado_a}` : ''}`;
         return `
@@ -575,6 +589,9 @@ function wireItens(page: HTMLElement, recarregar: () => Promise<void>): void {
       void acao(e.currentTarget as HTMLButtonElement, () =>
         supabase.rpc('confirmar_transacao', { p_id: id, p_categoria: categoria }));
     });
+
+    li.querySelector<HTMLButtonElement>('.btn-poupanca')?.addEventListener('click', (e) =>
+      void acao(e.currentTarget as HTMLButtonElement, () => supabase.rpc('contar_movimento_poupanca', { p_id: id })));
 
     li.querySelector<HTMLButtonElement>('.btn-ignorar')?.addEventListener('click', (e) =>
       void acao(e.currentTarget as HTMLButtonElement, () => supabase.rpc('ignorar_transacao', { p_id: id })));

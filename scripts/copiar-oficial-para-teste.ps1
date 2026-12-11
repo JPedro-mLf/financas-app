@@ -50,9 +50,20 @@ New-Item -ItemType Directory -Force $destBackup | Out-Null
 # sao apagados no fim, de qualquer jeito.
 $dump = Join-Path $copia 'oficial_dados.sql'
 $restaurar = Join-Path $copia 'restaurar_teste.sql'
+
+# No PowerShell 5.1, com ErrorActionPreference=Stop, qualquer linha da CLI no
+# stderr (ate um aviso como "--linked is deprecated") vira erro fatal. A CLI
+# roda com Continue, a saida vira texto e quem decide e o codigo de saida.
+function Invoke-Supabase([string]$filtro, [string[]]$argumentos) {
+  $ErrorActionPreference = 'Continue'
+  $saida = & npx supabase @argumentos 2>&1 | ForEach-Object { "$_" }
+  $codigo = $LASTEXITCODE
+  $saida | Select-String $filtro | ForEach-Object { Write-Host "  $_" }
+  if ($codigo -ne 0) { throw "CLI falhou (codigo $codigo): supabase $($argumentos[2..3] -join ' ')" }
+}
 try {
 Write-Host '1/4 Backup do projeto de testes...'
-npx supabase --workdir $repo db dump --linked --data-only --use-copy -f (Join-Path $destBackup 'dados.sql') 2>&1 | Select-String 'Dumped|rror'
+Invoke-Supabase 'Dumped|rror' @('--workdir', $repo, 'db', 'dump', '--linked', '--data-only', '--use-copy', '-f', (Join-Path $destBackup 'dados.sql'))
 if ((Get-Item (Join-Path $destBackup 'dados.sql')).Length -lt 1000) { throw 'Backup vazio; Docker ligado?' }
 
 Write-Host '2/4 Dump do oficial...'
@@ -62,17 +73,17 @@ $excluir = @(
   'auth.saml_relay_states', 'auth.sso_providers', 'auth.sso_domains', 'auth.oauth_clients', 'auth.oauth_authorizations',
   'auth.oauth_consents', 'auth.oauth_client_states', 'public.inscricoes_push'
 ) -join ','
-npx supabase --workdir $oficial db dump --linked --data-only -s auth,public -x $excluir -f $dump 2>&1 | Select-String 'Dumped|rror'
+Invoke-Supabase 'Dumped|rror' @('--workdir', $oficial, 'db', 'dump', '--linked', '--data-only', '-s', 'auth,public', '-x', $excluir, '-f', $dump)
 $sql = [IO.File]::ReadAllText($dump)
 if ($sql -notmatch 'INSERT INTO "auth"\."users"') { throw 'Dump do oficial sem o usuario; abortado antes de apagar o teste.' }
 $sql = $sql -replace "(?m)^SELECT pg_catalog\.setval\('""auth""\.""refresh_tokens_id_seq""'.*$", '' -replace "(?m)^\\(un)?restrict .*$", ''
 [IO.File]::WriteAllText($restaurar, "begin;`ndelete from auth.users;`n" + $sql + "`ncommit;`n", (New-Object Text.UTF8Encoding $false))
 
 Write-Host '3/4 Reset do projeto de testes (migrations do repositorio)...'
-npx supabase --workdir $repo db reset --remote=$refTeste --no-seed --yes 2>&1 | Select-String 'Target|rror|Reset'
+Invoke-Supabase 'Target|rror|Reset' @('--workdir', $repo, 'db', 'reset', "--remote=$refTeste", '--no-seed', '--yes')
 
 Write-Host '4/4 Restaurando e conferindo...'
-npx supabase --workdir $repo db query --linked --yes -f $restaurar 2>&1 | Select-String 'rror'
+Invoke-Supabase 'rror' @('--workdir', $repo, 'db', 'query', '--linked', '--yes', '-f', $restaurar)
 $conta = Join-Path $copia 'contagens.sql'
 @'
 begin read only; set local role postgres;
@@ -83,11 +94,13 @@ select json_build_object(
   'execucoes', (select count(*) from execucoes), 'saldos', (select count(*) from saldos),
   'descontos', (select count(*) from descontos_folha), 'config', (select count(*) from config),
   'transacoes', (select count(*) from transacoes_bancarias), 'contas', (select count(*) from contas_pluggy),
-  'conexoes', (select count(*) from conexoes_pluggy), 'regras', (select count(*) from regras_categoria)
+  'conexoes', (select count(*) from conexoes_pluggy), 'regras', (select count(*) from regras_categoria),
+  'fotos_saldo', (select count(*) from historico_saldos)
 )::text as r;
 rollback;
 '@ | Set-Content -Encoding utf8 $conta
 function Ler-Contagens($args2) {
+  $ErrorActionPreference = 'Continue'
   $saida = (npx supabase @args2 db query --linked --yes -o json -f $conta 2>$null) -join "`n"
   return ($saida.Substring($saida.IndexOf('{')) | ConvertFrom-Json).rows[0].r
 }

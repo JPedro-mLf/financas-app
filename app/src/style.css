@@ -338,13 +338,16 @@ button:disabled {
   border-top: 1px solid var(--cor-borda);
 }
 
+/* Sete abas (14.43): a largura segue o texto, para caber em 360px. */
 .tabbar a {
-  flex: 1;
+  flex: 1 1 auto;
+  min-width: 0;
   text-align: center;
-  padding: 0.75rem 0.25rem;
+  padding: 0.75rem 0.12rem;
   color: var(--cor-texto-fraco);
   text-decoration: none;
-  font-size: 0.8rem;
+  font-size: 0.74rem;
+  white-space: nowrap;
 }
 
 .tabbar a.active {
@@ -648,7 +651,8 @@ details.ajuda-notif {
 
 details.encerrar summary,
 details.encerrados summary,
-details.ajuda-notif summary {
+details.ajuda-notif summary,
+.saldo-real details summary {
   cursor: pointer;
   color: var(--cor-texto-fraco);
   font-size: 0.85rem;
@@ -697,3 +701,13 @@ details.ajuda-notif ol {
   flex-direction: column;
   gap: 0.4rem;
 }
+
+/* Saldo real x esperado (Resumo, 14.43). */
+.saldo-real details { margin-top: 0.25rem; }
+.saldo-real details ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.85rem;
+  color: var(--cor-texto-fraco);
+}
+.saldo-real #btn-usar-saldo { margin-top: 0.5rem; }

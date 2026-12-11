@@ -13,6 +13,7 @@
 //   - Lista fixa de campos gravados. paymentData (CPF/CNPJ, agencia, conta,
 //     nomes) e DESCARTADO; so o booleano `transferencia_propria` sobrevive.
 //   - Logs e resposta: so contagens. Nunca descricoes, valores ou documentos.
+//   - Saldo: so o numero de cada conta, numa foto por dia (historico_saldos, 14.43).
 //   - Escreve direto no Postgres (SUPABASE_DB_URL, injetada pelo runtime), sem
 //     depender das chaves da API.
 //
@@ -218,6 +219,8 @@ Deno.serve(async (req) => {
 
         const contas = (await pluggy(apiKey, `/accounts?itemId=${itemId}`)).results ?? [];
         let novas = 0, existentes = 0, removidas = 0, lidas = 0;
+        // Quando a Pluggy atualizou o banco (o saldo e desse momento, 14.43).
+        const dadoEm: string = item.statusDetail?.accounts?.lastUpdatedAt ?? item.lastUpdatedAt ?? new Date().toISOString();
 
         for (const conta of contas) {
           if (!simular) {
@@ -227,6 +230,16 @@ Deno.serve(async (req) => {
                       ${conta.balance ?? null}, now())
               on conflict (user_id, conta_pluggy_id) do update
                 set saldo = excluded.saldo, saldo_em = now(), subtipo = excluded.subtipo`;
+            // Foto do dia (historico_saldos): uma por conta e dia do dado; se a
+            // Pluggy nao atualizou o banco, a mesma foto e regravada.
+            if (typeof conta.balance === 'number') {
+              await sql`
+                insert into historico_saldos (user_id, conta_pluggy_id, data, saldo, dado_em)
+                values (${uid}, ${conta.id}, dia_da_foto(${dadoEm}::timestamptz), ${conta.balance}, ${dadoEm})
+                on conflict (user_id, conta_pluggy_id, data) do update
+                  set saldo = excluded.saldo, dado_em = excluded.dado_em, lido_em = now()
+                  where excluded.dado_em >= historico_saldos.dado_em`;
+            }
           }
 
           const ts: TransacaoPluggy[] = [];

@@ -45,7 +45,7 @@ select is(
 select is(
   (select string_agg(relname, ', ') from objetos
    where relkind = 'r'
-     and relname not in ('transacoes_bancarias', 'contas_pluggy', 'conexoes_pluggy')
+     and relname not in ('transacoes_bancarias', 'contas_pluggy', 'conexoes_pluggy', 'historico_saldos')
      and not (has_table_privilege('authenticated', oid, 'SELECT')
       and has_table_privilege('authenticated', oid, 'INSERT')
       and has_table_privilege('authenticated', oid, 'UPDATE')
@@ -55,7 +55,7 @@ select is(
 -- Tabelas da integracao bancaria: o app so le; escreve por RPC (14.11).
 select is(
   (select string_agg(relname, ', ') from objetos
-   where relname in ('transacoes_bancarias', 'contas_pluggy', 'conexoes_pluggy')
+   where relname in ('transacoes_bancarias', 'contas_pluggy', 'conexoes_pluggy', 'historico_saldos')
      and (has_table_privilege('authenticated', oid, 'INSERT')
        or has_table_privilege('authenticated', oid, 'UPDATE')
        or has_table_privilege('authenticated', oid, 'DELETE'))),
@@ -76,7 +76,7 @@ select is(
 select is(
   (select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
-     and (p.proname in ('_vincular', '_pagar_execucao', 'usuario_efetivo', 'aplicar_guarda_mfa')
+     and (p.proname in ('_vincular', '_pagar_execucao', 'usuario_efetivo', 'aplicar_guarda_mfa', '_categoria_poupanca')
           or p.prorettype in ('trigger'::regtype, 'event_trigger'::regtype))),
   null, 'authenticated nao executa funcoes internas');
 

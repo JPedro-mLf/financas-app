@@ -10,6 +10,7 @@ import { renderResumo } from './pages/resumo';
 import { renderConfiguracao } from './pages/configuracao';
 import { renderTransacoes } from './pages/transacoes';
 import { renderRevisar } from './pages/revisar';
+import { renderPoupanca } from './pages/poupanca';
 import { escutarInstalacao } from './lib/instalar';
 import { reconfirmarInscricao } from './lib/notificacoes';
 
@@ -43,6 +44,7 @@ const ABAS = [
   { path: '/transacoes', label: 'Extrato' },
   { path: '/revisar', label: 'Revisar' },
   { path: '/resumo', label: 'Resumo' },
+  { path: '/poupanca', label: 'Poupança' },
 ];
 
 const ENGRENAGEM = `<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor"
@@ -97,6 +99,7 @@ autenticada('/transacoes', renderTransacoes);
 autenticada('/resumo', renderResumo);
 autenticada('/config', renderConfiguracao);
 autenticada('/revisar', renderRevisar);
+autenticada('/poupanca', renderPoupanca);
 
 const appRoot = document.querySelector<HTMLDivElement>('#app')!;
 startRouter(appRoot);

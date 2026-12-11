@@ -107,10 +107,11 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
 
     <section class="cartao">
       <h2>Saldo atual</h2>
-      <p>Ponto de partida da previsão (tela Resumo). Digite hoje, em qualquer dia, a soma do saldo de
-        todas as suas contas (corrente e poupança, sem os cartões -- o que você deve
+      <p>Ponto de partida da previsão (tela Resumo). Digite hoje, em qualquer dia, a soma do saldo das
+        suas contas correntes (sem a poupança, que tem a aba própria, e sem os cartões -- o que você deve
         no cartão já entra pelas faturas): a previsão soma só o que ainda não
-        passou pela conta neste ciclo${cicloAtual ? ` (${rotuloCiclo(cicloAtual)})` : ''}.</p>
+        passou pela conta neste ciclo${cicloAtual ? ` (${rotuloCiclo(cicloAtual)})` : ''}.
+        Com os bancos conectados, o Resumo também mostra o saldo real e um botão "Usar este saldo".</p>
       ${ancora ? renderAncora(ancora) : ''}
       <form id="form-saldo" class="form">
         <label>Saldo de hoje (R$)

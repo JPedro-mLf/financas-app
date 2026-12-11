@@ -2235,3 +2235,124 @@ PicPay e Santander; o BB substituiu o Inter, ver 14.x "Inter saiu do painel";
 o Bradesco tem uma poupança conectada sem movimento). Antes, decidir se a poupança sai do "Saldo de
 hoje" (a decisão registrada hoje é "Saldo de hoje" = contas corrente +
 poupança, sem cartões).
+
+### 14.43 Poupança e saldo real × esperado (11/12/2026) [decidido; no ambiente de testes]
+
+Decisões do usuário (substituem a decisão de 14.x "Saldo de hoje = corrente +
+poupança"):
+
+- **Conta da poupança:** a poupança (`SAVINGS_ACCOUNT`) do Bradesco, já
+  conectada. O saldo inteiro dela é o dinheiro guardado; nenhuma conta corrente
+  é dividida entre "guardado" e "gasto".
+- **A poupança sai do "Saldo de hoje".** A previsão passa a tratar só o dinheiro
+  disponível. Guardar é uma saída do ciclo e resgatar é uma entrada, com
+  categorias próprias. A transferência entre uma conta sua e a poupança deixa de
+  ser ignorada como transferência própria.
+- **Saldo real × esperado:** o Resumo mostra o saldo real (Pluggy, com a data
+  do dado), o saldo esperado pelo app para aquele dia e a diferença. Um botão
+  "Usar este saldo" grava o saldo real como saldo apurado. Nada é ancorado
+  automaticamente.
+
+Peças previstas: histórico diário de saldo por conta (a Pluggy não tem
+histórico), marcação de qual conta é a poupança, regra de guardar/resgatar na
+ingestão, aba Poupança (saldo real, total guardado esperado, diferença =
+rendimento ou erro, movimentações) e o comparativo no Resumo.
+
+**Construção (migration `20261211000001_poupanca_e_saldo_real`, teste
+`23_poupanca_e_saldo_real.sql`).** Antes, o ambiente de testes foi recopiado do
+oficial (`scripts/copiar-oficial-para-teste.ps1`, que passou a tolerar avisos da
+CLI no stderr e a contar `historico_saldos`).
+
+- **Histórico de saldos:** tabela `historico_saldos` (conta, `data`, `saldo`,
+  `dado_em`, `lido_em`), uma foto por conta e dia. `data` é o dia (Brasília) em
+  que a Pluggy atualizou o banco: `item.statusDetail.accounts.lastUpdatedAt`,
+  senão `item.lastUpdatedAt`. A `pluggy-sync` regrava a foto do dia só com dado
+  igual ou mais novo. O app só lê (RLS + `exige_mfa`). A migration cria a
+  primeira foto a partir do último saldo lido das contas ainda conectadas (o
+  Inter fica fora).
+- **Conta poupança:** `contas_pluggy.eh_poupanca` (no máximo uma por usuário),
+  marcada para a poupança do Bradesco.
+- **Categorias:** `categorias.papel` (`guardar_poupanca` = despesa,
+  `resgate_poupanca` = receita), uma de cada por usuário: "Guardar na poupança" e
+  "Resgate da poupança". O nome pode mudar; o papel não.
+- **Motor, passo P (antes do passo 0), para cada transação da poupança:**
+  1. Procura o outro lado numa conta corrente conectada: sentido oposto, mesmo
+     valor, ±1 dia, não de terceiro (`transferencia_propria` diferente de
+     false), Pix/TED/TEF/DOC ou do mesmo banco da poupança.
+  2. Se o outro lado já conta (lançado por você ou pelo motor), a poupança vira
+     `interna` e não conta.
+  3. Senão, se é movimento (tem par, ou é transferência do próprio CPF/sem
+     documento e não parece rendimento):
+     - paga um valor fixo não estimado de Guardar/Resgate de mesmo valor, ou
+     - cria o lançamento com o sinal da conta corrente (entrou na poupança =
+       Guardar, despesa; saiu = Resgate, receita).
+
+     O outro lado vira `interna`.
+  4. Rendimento, tarifa, IOF e Pix de terceiro ficam só na poupança (`ignorada`).
+
+  **Passo P2:** a linha da conta corrente que chega depois de um movimento da
+  poupança que já conta vira `interna`. O passo 0 não pareia mais com a
+  poupança.
+- **Nada da poupança conta antes de revisar** (`v_banco_provisorio`,
+  `v_para_revisar.conta_no_saldo`).
+  - "Confirmar" com categoria é recusado para a poupança; no lugar há "Contar na
+    poupança" (`contar_movimento_poupanca`).
+  - "Ignorar transferências para mim" não toca a poupança.
+  - Desfazer um movimento da poupança devolve o outro lado ao motor.
+- **Planejar quanto guardar:** valor fixo na categoria "Guardar na poupança".
+  - Marcado como teto (estimado), o que for guardado no mês desconta do
+    previsto.
+  - Não estimado, é pago quando o valor bate.
+- **Saldo real × esperado:**
+  - `saldo_esperado_em(usuário, dia)` = último saldo registrado + o que
+    entrou/saiu (`data_caixa`) entre a data dele e o dia, em qualquer ciclo.
+    Saldo antigo sem data vale como fim do ciclo; sem juros de cheque especial.
+  - `v_saldo_real` soma a última foto de cada conta corrente conectada (sem
+    poupança e sem cartões), no dia mais recente, e mostra a diferença.
+  - `usar_saldo_real(data)` grava esse total em `saldos` (ciclo e data do dado).
+    Recusa se a data mudou ou se já há saldo num ciclo posterior.
+- **Aba Poupança** (sétima aba; a barra passou a dividir a largura pelo texto):
+  - saldo no banco × esperado (primeira foto + Guardar − Resgate realizados até
+    a última foto); a diferença é rendimento ou outros movimentos;
+  - Guardar/Resgate do ciclo atual (feitos e previstos);
+  - movimentos da conta poupança e como o app tratou cada um;
+  - saldo dia a dia.
+- **Resumo:**
+  - cartão "Saldo real × esperado" (só no ciclo atual) com "Usar este saldo";
+  - linha "Poupança neste mês";
+  - Guardar/Resgate fora do ranking de gastos (`v_gastos_por_categoria.papel`).
+- **Configuração:** o texto do "Saldo de hoje" passou a pedir só as contas
+  correntes.
+
+**Revisão (migration `20261211000002_poupanca_ajustes`).** Uma revisão
+adversarial achou 9 problemas, todos corrigidos e com teste:
+
+1. Passo P: o outro lado que já conta vale mesmo travado (`bloquear_auto`).
+   Antes, o movimento contava duas vezes.
+2. Apagar o lançamento/execução de um lado solta o outro lado `interna`. Antes,
+   só o Desfazer fazia isso.
+3. Rendimento/tarifa/IOF da poupança não procura par.
+4. **Dia da foto** (`dia_da_foto`): a Pluggy atualiza cada banco uma vez por dia
+   (no copiado, entre 15h e 23h). A foto vale como o saldo do fim daquele dia;
+   antes do meio-dia, como o fim do dia anterior. O que passa pela conta depois
+   da hora da foto entra na foto seguinte.
+5. "Usar este saldo" recusa (e o app esconde) quando as fotos dos bancos têm
+   mais de 1 dia de diferença.
+6. Aba Poupança: entrou/saiu pelos movimentos da conta poupança que já contam,
+   também quando o outro lado foi lançado numa categoria comum.
+7. Revisadas: a categoria de um movimento da poupança não pode ser trocada
+   (`v_revisadas.da_poupanca`, `ajustar_lancamento_revisado`).
+8. Resumo separa o guardado (feito) do "a guardar" (previsto).
+9. Revisar: "fora do saldo" usa o sinal da conta corrente para a poupança.
+
+**Segunda revisão (migration `20261211000003_poupanca_desfazer_par`).**
+
+- Desfazer o lado da conta corrente de um movimento da poupança que conta
+  desfaz os dois lados.
+- "Confirmar" com categoria recusa a linha da conta corrente cujo dinheiro já
+  conta como Guardar/Resgate pela poupança.
+- Na aba Poupança, o cartão do mês ficou rotulado como os lançamentos das
+  categorias Guardar/Resgate (o que entra na previsão). O cartão do saldo usa
+  os movimentos da conta poupança.
+- Testes: 304, todos passando no ambiente de testes.
+
