@@ -249,10 +249,8 @@ async function montarNotificacoes(page: HTMLElement): Promise<void> {
              </div>`
           : `<p class="msg">Receba um aviso quando a sincronização trouxer transações novas para revisar. O aviso só mostra quantidades, nunca valores.</p>
              <button type="button" id="btn-ativar-notif">Ativar notificações</button>`;
-  const aparelhos = estado === 'sem_suporte' ? '' : await htmlAparelhos().catch(() => '');
-  cartao.innerHTML = `<h2>Notificações</h2>${corpo}<p class="msg" id="msg-notif" hidden></p>${aparelhos}${
-    estado === 'sem_suporte' ? '' : AJUDA_ENTREGA
-  }`;
+  // Lista de aparelhos e ajuda de entrega so aparecem depois de "Testar".
+  cartao.innerHTML = `<h2>Notificações</h2>${corpo}<p class="msg" id="msg-notif" hidden></p><div id="detalhes-notif" hidden></div>`;
 
   const aviso = (texto: string, ok: boolean) => {
     const p = cartao.querySelector<HTMLParagraphElement>('#msg-notif')!;
@@ -282,6 +280,9 @@ async function montarNotificacoes(page: HTMLElement): Promise<void> {
     try {
       const r = textoResultado(await testarNotificacao());
       aviso(r.texto, r.ok);
+      const detalhes = cartao.querySelector<HTMLDivElement>('#detalhes-notif')!;
+      detalhes.innerHTML = `${await htmlAparelhos().catch(() => '')}${AJUDA_ENTREGA}`;
+      detalhes.hidden = false;
     } catch (x) {
       aviso(`Erro: ${(x as Error).message}`, false);
     } finally {
