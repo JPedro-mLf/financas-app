@@ -2230,6 +2230,8 @@ investimentos. A `pluggy-sync` já grava `balance` de cada conta em
 `contas_pluggy.saldo` (só o último valor, com `saldo_em` = hora da leitura, e o
 cartão no mesmo campo), mas nenhuma tela usa. Ideia registrada para depois:
 histórico diário por conta, conferência saldo real × previsto na data do dado
-do banco, e uma aba Poupança. Antes, decidir se a poupança sai do "Saldo de
+do banco, e uma aba Poupança (contas conectadas hoje: BB, Bradesco, Nubank,
+PicPay e Santander; o BB substituiu o Inter, ver 14.x "Inter saiu do painel";
+o Bradesco tem uma poupança conectada sem movimento). Antes, decidir se a poupança sai do "Saldo de
 hoje" (a decisão registrada hoje é "Saldo de hoje" = contas corrente +
 poupança, sem cartões).
