@@ -3,7 +3,8 @@ import { esc, formatBRL, formatData, rotuloCiclo, todayISO } from '../lib/format
 
 // Aba Poupanca (ESPECIFICACAO.md 14.43). So exibe: o saldo esperado, a
 // diferenca e o que conta como Guardar/Resgate sao decididos no banco
-// (v_poupanca, v_movimentos_poupanca, v_extrato_poupanca e o motor).
+// (v_poupanca, v_poupanca_projecao, v_movimentos_poupanca, v_extrato_poupanca
+// e o motor). O rendimento usa config.taxa_poupanca (14.44).
 
 type Poupanca = {
   banco: string;
@@ -15,6 +16,18 @@ type Poupanca = {
   resgatado: number | null;
   saldo_esperado: number | null;
   diferenca: number | null;
+  taxa_mensal: number | null;
+  rendimento_estimado: number | null;
+  saldo_hoje_estimado: number | null;
+};
+
+type Previsao = {
+  ciclo: string;
+  data_fim: string;
+  guardar_previsto: number;
+  resgate_previsto: number;
+  rendimento_previsto: number;
+  saldo_previsto: number;
 };
 
 type Movimento = {
@@ -56,7 +69,10 @@ export async function renderPoupanca(page: HTMLElement): Promise<void> {
     supabase.rpc('ciclo', { d: todayISO() }),
     supabase
       .from('v_poupanca')
-      .select('banco, data_saldo, saldo_real, data_inicio, saldo_inicio, guardado, resgatado, saldo_esperado, diferenca')
+      .select(
+        'banco, data_saldo, saldo_real, data_inicio, saldo_inicio, guardado, resgatado, saldo_esperado, diferenca, ' +
+          'taxa_mensal, rendimento_estimado, saldo_hoje_estimado',
+      )
       .maybeSingle(),
     supabase.from('contas_pluggy').select('conta_pluggy_id').eq('eh_poupanca', true).maybeSingle(),
   ]);
@@ -76,7 +92,7 @@ export async function renderPoupanca(page: HTMLElement): Promise<void> {
     return;
   }
 
-  const [movRes, extratoRes, fotosRes] = await Promise.all([
+  const [movRes, extratoRes, fotosRes, prevRes] = await Promise.all([
     supabase
       .from('v_movimentos_poupanca')
       .select('data_caixa, descricao, tipo, valor, status, papel')
@@ -93,19 +109,25 @@ export async function renderPoupanca(page: HTMLElement): Promise<void> {
       .eq('conta_pluggy_id', contaRes.data.conta_pluggy_id)
       .order('data', { ascending: false })
       .limit(12),
+    supabase
+      .from('v_poupanca_projecao')
+      .select('ciclo, data_fim, guardar_previsto, resgate_previsto, rendimento_previsto, saldo_previsto')
+      .order('ciclo', { ascending: true }),
   ]);
-  if (movRes.error || extratoRes.error || fotosRes.error) {
-    const erro = movRes.error ?? extratoRes.error ?? fotosRes.error;
+  if (movRes.error || extratoRes.error || fotosRes.error || prevRes.error) {
+    const erro = movRes.error ?? extratoRes.error ?? fotosRes.error ?? prevRes.error;
     page.innerHTML = `<p class="msg erro">Erro ao carregar a poupança: ${esc(erro?.message ?? '')}</p>`;
     return;
   }
   const movimentos = (movRes.data ?? []) as Movimento[];
   const extrato = (extratoRes.data ?? []) as Extrato[];
   const fotos = (fotosRes.data ?? []) as Foto[];
+  const previsao = (prevRes.data ?? []) as Previsao[];
 
   page.innerHTML = `
     <h1>Poupança</h1>
     ${renderSaldo(p)}
+    ${renderPrevisao(p, previsao)}
     ${renderCiclo(ciclo, movimentos)}
     ${renderExtrato(extrato)}
     ${renderFotos(fotos)}
@@ -121,19 +143,61 @@ function renderSaldo(p: Poupanca): string {
       </section>`;
   }
   const dif = Number(p.diferenca ?? 0);
+  const temTaxa = Number(p.taxa_mensal ?? 0) > 0;
+  const mesmoDia = p.data_inicio == null || p.data_inicio === p.data_saldo;
   return `
     <section class="cartao">
       <h2>Saldo</h2>
       <p>No banco (${esc(p.banco)}, ${formatData(p.data_saldo)}): <strong>${formatBRL(p.saldo_real)}</strong></p>
-      <p>Esperado pelo app: ${formatBRL(p.saldo_esperado)}</p>
-      <p class="msg">Saldo em ${formatData(p.data_inicio ?? p.data_saldo)} (${formatBRL(p.saldo_inicio)})
-        + entrou ${formatBRL(p.guardado)} − saiu ${formatBRL(p.resgatado)} desde então (sem rendimentos).</p>
+      ${
+        p.data_saldo !== todayISO() && p.saldo_hoje_estimado != null
+          ? `<p>Estimado para hoje: <strong>${formatBRL(p.saldo_hoje_estimado)}</strong></p>
+             <p class="msg">Saldo do banco${temTaxa ? ' + rendimento' : ''} + Guardar/Resgate feitos depois dele.</p>`
+          : ''
+      }
+      ${
+        mesmoDia
+          ? `<p class="msg">A conferência com o rendimento começa quando houver saldo de dois dias diferentes.</p>`
+          : `<p>Esperado pelo app em ${formatData(p.data_saldo)}: ${formatBRL(p.saldo_esperado)}</p>
+      <p class="msg">Saldo em ${formatData(p.data_inicio!)} (${formatBRL(p.saldo_inicio)})
+        + entrou ${formatBRL(p.guardado)} − saiu ${formatBRL(p.resgatado)}
+        ${temTaxa ? `+ rendimento estimado ${formatBRL(p.rendimento_estimado)} (${formatTaxa(p.taxa_mensal)} ao mês)` : '(sem rendimento: taxa zero na Configuração)'}.</p>
       <p class="acumulado"><strong>Diferença: ${formatBRL(dif)}</strong></p>
       <p class="msg">${
         dif === 0
           ? 'O saldo do banco bate com o que o app esperava.'
-          : 'A diferença é o rendimento, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate.'
-      }</p>
+          : temTaxa
+            ? 'A diferença é o rendimento acima ou abaixo da taxa informada, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate. Se ela crescer sempre no mesmo sentido, ajuste a taxa em Configuração.'
+            : 'A diferença é o rendimento, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate.'
+      }</p>`
+      }
+    </section>`;
+}
+
+function formatTaxa(taxa: number | null): string {
+  return `${(Number(taxa ?? 0) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 3 })}%`;
+}
+
+function renderPrevisao(p: Poupanca, previsao: Previsao[]): string {
+  if (previsao.length === 0) return '';
+  return `
+    <section class="cartao">
+      <h2>Previsão</h2>
+      <p class="msg">Parte do saldo do banco em ${formatData(p.data_saldo!)} e soma os Guardar/Resgate previstos
+        e o rendimento (${formatTaxa(p.taxa_mensal)} ao mês). A cada leitura nova do banco, a previsão recomeça
+        do saldo real.</p>
+      <ul class="lista-resumida">${previsao.map((m) => `
+        <li>
+          <span class="resumo-descricao">${esc(rotuloCiclo(m.ciclo))} · fim em ${formatData(m.data_fim)}</span>
+          <div class="resumo-detalhes">
+            <span class="meio-tag">${[
+              Number(m.guardar_previsto) > 0 ? `guardar ${formatBRL(m.guardar_previsto)}` : '',
+              Number(m.resgate_previsto) > 0 ? `resgate ${formatBRL(m.resgate_previsto)}` : '',
+              `rende ${formatBRL(m.rendimento_previsto)}`,
+            ].filter(Boolean).join(' · ')}</span>
+            <strong>${formatBRL(m.saldo_previsto)}</strong>
+          </div>
+        </li>`).join('')}</ul>
     </section>`;
 }
 

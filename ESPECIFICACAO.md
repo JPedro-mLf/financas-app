@@ -13,7 +13,7 @@ Substituir uma planilha Excel/VBA de controle orçamentário pessoal por um sist
 - **Entrada de dados pelo celular**, rápida, de qualquer lugar.
 - **Banco de dados online** como fonte única da verdade.
 - **Motor de cálculo dentro do banco** (previsões, saldos, competência de caixa).
-- **Resumo simples no celular** e **análise profunda no Power BI Desktop**.
+- **Resumo, previsão e análise no próprio app**, no celular.
 
 Usuário único. Não é um produto multi-tenant, mas a modelagem já prevê `user_id`
 porque é o que habilita o Row Level Security.
@@ -52,7 +52,7 @@ O que efetivamente protege, e é obrigatório:
    Se o RLS falhar, o banco está aberto. É o ponto crítico único do sistema.
 
 **Fase 2, opcional:** criptografia client-side apenas do campo `descricao`,
-mantendo valores e categorias em claro. Preserva cálculos e Power BI.
+mantendo valores e categorias em claro. Preserva os cálculos.
 Não implementar na v1.
 
 ---
@@ -65,8 +65,8 @@ App PWA (celular)          →  entrada de dados
 Supabase PostgreSQL        →  tabelas + Auth + RLS
    ↓
 Views e funções SQL        →  motor de cálculo (competência, previsão)
-   ↓                    ↘
-Resumo no celular      Power BI Desktop (conexão PostgreSQL)
+   ↓
+App no celular (Resumo, Ciclo, Extrato, Poupança...)
 ```
 
 | Camada | Tecnologia | Custo |
@@ -74,11 +74,10 @@ Resumo no celular      Power BI Desktop (conexão PostgreSQL)
 | Banco + Auth | Supabase Free (PostgreSQL) | R$ 0 |
 | Front-end | PWA estática, GitHub Pages | R$ 0 |
 | Anti-pausa | GitHub Actions (cron diário) | R$ 0 |
-| BI | Power BI Desktop → conector PostgreSQL | R$ 0 |
 
 **Princípio arquitetural central:** nenhum cálculo financeiro ocorre no front-end.
-Celular e Power BI consomem os mesmos números, produzidos pelas mesmas views.
-Divergência entre app e BI torna-se estruturalmente impossível.
+Todas as telas exibem os mesmos números, produzidos pelas mesmas views.
+Divergência entre telas torna-se estruturalmente impossível.
 
 ---
 
@@ -349,7 +348,7 @@ em aberto; o design abaixo é o que foi construído e testado):
 |---|---|
 | `v_recorrentes_ciclo` | Expande recorrentes ativos por ciclo, aplicando `execucoes` quando houver |
 | `v_avulsos` | Normaliza avulsos para o formato comum |
-| `v_fluxo` | `union all` das três acima — a tabela-fato que o Power BI consome |
+| `v_fluxo` | `union all` das três acima — a tabela-fato que as telas e os cálculos consomem |
 | `v_resumo_ciclo` | Receitas, despesas, saldo do ciclo, previsto vs. realizado |
 | `v_previsao` | Saldo acumulado projetado ao longo de `horizonte_meses`, só pra frente (lê de `v_saldo_acumulado`, juros incluídos) |
 | `v_alertas` | Sinaliza saldo negativo previsto dentro do horizonte |
@@ -360,8 +359,8 @@ em aberto; o design abaixo é o que foi construído e testado):
 Decisões de design tomadas na implementação:
 
 - **Toda view derivada expõe `categoria_nome`, não só `categoria_id`.** Um uuid
-  não diz nada para quem lê a tabela crua — no Table Editor do Supabase, no
-  Power BI, numa consulta SQL avulsa. O nome entra **apenas nas views**: as
+  não diz nada para quem lê a tabela crua — no Table Editor do Supabase ou
+  numa consulta SQL avulsa. O nome entra **apenas nas views**: as
   tabelas base seguem normalizadas, sem coluna de nome duplicada. Duplicar ali
   seria o mesmo erro que a seção 6 já eliminou ao remover as colunas calculadas
   da planilha antiga — dado derivado que vira coluna é dado que desatualiza no
@@ -538,7 +537,7 @@ essa é justamente a regra que mais confunde na hora de conferir um lançamento.
 > recorrentes não têm data editável: a data da parcela é a da série inteira, e
 > o ciclo do recorrente não depende de data.
 
-Fora do escopo da v1: gráficos elaborados (é papel do Power BI), múltiplos
+Fora do escopo da v1: gráficos elaborados, múltiplos
 usuários, anexos, integração bancária. Também fora do v1: editar o
 *cadastro* de um recorrente ou parcelamento (valor previsto, dia de
 referência, categoria, meio de pagamento) -- isso ainda é via Table Editor
@@ -610,13 +609,12 @@ específico também (Extrato).
 4. Views de cálculo.
 5. Front-end PWA.
 6. Deploy no GitHub Pages + Action anti-pausa (cron diário).
-7. Conexão do Power BI Desktop.
-8. Migração dos dados históricos.
+7. Migração dos dados históricos.
 
 Os passos 2 e 3 são portões: não avançar sem eles verdes.
 
-> **Atualização (v2):** a integração Open Finance (seção 14) é executada **antes**
-> do passo 7 (Power BI). Os passos 1–6 e 8 estão concluídos (seção 13).
+> **Atualização (v2):** os passos 1–7 estão concluídos (seção 13); depois veio a
+> integração Open Finance (seção 14).
 
 ---
 
@@ -766,7 +764,7 @@ usado, sem nenhuma ocorrência histórica para consultar).
 
 ### Status das fases da seção 10
 
-Fases 0–6 e 8 completas. Fase 7 (Power BI) é a única que falta.
+Todas as fases concluídas.
 
 - **Fase 6 (deploy):** projeto Supabase Cloud criado (`Finances-DB`, região
   `sa-east-1`), `supabase link` + `supabase db push` feitos, RLS verificado
@@ -774,10 +772,8 @@ Fases 0–6 e 8 completas. Fase 7 (Power BI) é a única que falta.
   GitHub Pages (`.github/workflows/deploy.yml`) com Action de anti-pausa
   diária (`keepalive.yml`). MFA cadastrado e testado na conta real, incluindo
   dois bugs só visíveis contra o Cloud (ver nota histórica da seção 9).
-- **Fase 8 (migração):** dados históricos da planilha `Controle de Despesas`
+- **Fase 7 (migração):** dados históricos da planilha `Controle de Despesas`
   migrados por completo -- ver seção 11 para as decisões e descobertas.
-- **Fase 7 (Power BI):** não iniciada; passa a vir **depois** da integração
-  Open Finance (seção 14).
 
 ### Iterações pós-lançamento (uso real, ainda dentro da v1)
 
@@ -795,8 +791,7 @@ sentado na especificação.
 
 ## 14. Integração Open Finance (Pluggy) — v2
 
-> Acrescentada após o uso real da v1. **Esta etapa vem antes da Fase 7 (Power BI)
-> da seção 10.** Mesmo espírito das seções 11 e 13: o que já está escrito não se
+> Acrescentada após o uso real da v1. Mesmo espírito das seções 11 e 13: o que já está escrito não se
 > apaga, só se acrescenta.
 >
 > Marcações usadas nesta seção:
@@ -903,7 +898,7 @@ API da Pluggy ── webhooks transactions/created|updated|deleted ──▶ Edg
                                                                        ↓
         vinculada (recorrente · parcela · liquidação) │ provisória (crédito/débito) │ para_revisar
                                                                        ↓
-                       v_fluxo (cada transação conta exatamente uma vez) ──▶ App · Power BI
+                       v_fluxo (cada transação conta exatamente uma vez) ──▶ App
 
 GitHub Actions (cron) ──▶ Edge Function pluggy-sync
                           conferência diária (14 dias) + semanal (90 dias) + saúde das conexões
@@ -1095,7 +1090,7 @@ transação por 1 a 3 dias, a Pluggy a apaga e a recria **com id novo**
 | View | Responsabilidade |
 |---|---|
 | `v_banco_provisorio` | Linhas `para_revisar` elegíveis pela tabela de 14.5, no formato de `v_fluxo` (`origem = 'banco'`, `provisorio = true`, ciclo por `ciclo_caixa(data, meio_inferido)`) |
-| `v_fluxo` (alterada) | Ganha o ramo `v_banco_provisorio` e a coluna `provisorio` (`false` nos demais). Segue sendo a única tabela-fato do Power BI |
+| `v_fluxo` (alterada) | Ganha o ramo `v_banco_provisorio` e a coluna `provisorio` (`false` nos demais). Segue sendo a única tabela-fato |
 | `v_para_revisar` | Lista da aba: sugestões, candidatos de casamento e `conta_no_saldo` (sim/não) por linha |
 | `v_resumo_banco` | Contadores do Resumo: itens para revisar; valor aguardando confirmação **fora** do saldo (Pix/entradas); valor provisório **dentro** do saldo |
 | `v_saude_conexoes` | Estado de cada conexão e flag `atrasada` (14.9) |
@@ -1243,7 +1238,7 @@ da seção 3).
 
 ### 14.13 Fases de implementação
 
-Executar **antes** da Fase 7 (Power BI). Não avançar sem o portão da fase verde.
+Não avançar sem o portão da fase verde.
 
 **Fase A — Reconhecimento (somente leitura, local).** Script
 `integracao/reconhecimento.mjs`, executado no Claude Code, com credenciais por
@@ -1279,9 +1274,6 @@ modelagem do parcelamento de fatura com dados reais.
 se falhar, **não repetir em laço**. Primeiro em modo de simulação, listando
 contagens por estado e os não casados; depois grava. **Portão G.** Idempotente
 e reexecutável (a deduplicação por `chave_dedupe` garante).
-
-Depois: **Fase 7 (Power BI)** consome `v_fluxo` (já com `provisorio`) e as views
-da seção 7. Nada além disso é conectado ao BI.
 
 ### 14.14 Limites e armadilhas documentados
 
@@ -1570,7 +1562,7 @@ entra pelas faturas futuras. Com a integração, ele pode vir de `GET /accounts`
   ambientes.
 - **Resumo:** o bloco "Reservas dos itens estimados" saiu da tela a pedido do
   usuário (só visual; nenhum cálculo usa `v_reserva_estimados`, que segue no
-  banco para o Power BI).
+  banco).
 
 ### 14.19 Fase C — schema e motor (concluída no local e no v2, 28/11/2026)
 
@@ -2135,7 +2127,7 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
     e saldo acumulado não mudam. Do mês escolhido em diante, execuções só
     previstas e sem transação do banco passam a seguir o valor novo. Recorrente
     estimado (teto de gasto) não congela nada: passado já vale zero (limite: a
-    `v_reserva_estimados`, só usada pelo Power BI, recalcula a reserva passada
+    `v_reserva_estimados`, que nenhuma tela usa, recalcula a reserva passada
     com o teto novo).
   - **Valor do mês em todo lugar:** `folha_despesas_no_ciclo` (almoço na folha
     → líquido esperado do salário e bruto de salário pago) e o motor (passos
@@ -2356,3 +2348,66 @@ adversarial achou 9 problemas, todos corrigidos e com teste:
   os movimentos da conta poupança.
 - Testes: 304, todos passando no ambiente de testes.
 
+
+Ajuste depois da recópia de 12/12/2026 (dados reais após a sincronização de 11/12):
+- Uma transferência real da corrente do Bradesco para a poupança já tinha sido
+  casada pelo motor antigo como transferência entre contas próprias
+  ('interna'). Como o motor novo só olha o que ainda não foi revisado, ela não
+  virava Guardar.
+- Migration 20261212000001_poupanca_reprocessar_pares: solta só os pares
+  'interna' automáticos (sem bloquear_auto) que tocam a conta poupança e passa
+  o motor de novo. O que o usuário decidiu à mão não muda. No teste, a
+  transferência virou "Guardar na poupança", com o outro lado como
+  'interna' (sem contar duas vezes).
+- scripts/copiar-oficial-para-teste.ps1: o oficial ainda não tem o esquema
+  novo, então, depois de restaurar, o script refaz a marcação da poupança, as
+  categorias, a primeira foto de saldo e esse reprocessamento, e passa o motor.
+  A contagem de comparação não inclui mais historico_saldos.
+
+### 14.44 Rendimento da poupança (12/12/2026) [no ambiente de testes]
+
+Pedido: campo na Configuração para a taxa de rendimento da poupança, e o saldo
+da poupança atualizado e previsto com base na leitura do banco e no cálculo
+com o rendimento, como o saldo acumulado do Resumo.
+
+Antes, uma dúvida respondida: a transferência para a poupança de 11/12 tinha
+sido casada no oficial pela regra de transferências próprias (14.37, motor
+antigo). No teste, com 14.43 e 20261212000001, ela vira "Guardar na poupança"
+(despesa no v_fluxo, com data de caixa no dia), então sai do saldo previsto
+de verdade. Nada a mudar na regra.
+
+Construção (migration 20261212000002_poupanca_rendimento):
+- config.taxa_poupanca: fração ao mês (0.005 = 0,5% a.m.), padrão 0,5% (regra
+  legal da poupança com Selic acima de 8,5% a.a., sem a TR), limite 10% a.m.
+  A tela de Configuração mostra e grava em %.
+- fator_poupanca(taxa, de, até) = (1 + taxa) ^ (dias / 30): rendimento
+  composto por dia. Aproximação assumida: a poupança de verdade credita no
+  aniversário de cada depósito; aqui cada real rende desde o dia em que
+  entrou. A leitura diária do banco corrige a diferença, porque toda previsão
+  parte da última foto.
+- v_poupanca (mesmas colunas, mais taxa_mensal, rendimento_estimado e
+  saldo_hoje_estimado): o esperado entre a primeira e a última foto soma o
+  rendimento; a diferença para o banco mostra se a taxa informada está certa.
+  O estimado para hoje é a última foto + rendimento + Guardar/Resgate já
+  feitos depois dela.
+- v_poupanca_projecao: saldo previsto no fim de cada ciclo, do atual até o
+  horizonte da previsão. Parte da última foto e soma os Guardar/Resgate feitos
+  depois dela, os previstos do ciclo atual em diante (os vencidos e não feitos
+  contam a partir de hoje; os de ciclos já fechados não contam, como no
+  Resumo) e o rendimento. Cada linha traz guardar, resgate e rendimento do
+  ciclo.
+- Aba Poupança: o cartão Saldo mostra o estimado para hoje e a conferência com
+  rendimento (só com fotos de dois dias diferentes), e há um cartão novo,
+  Previsão, com o saldo no fim de cada mês.
+- Revisão (3 revisores: contas, segurança, tela; segurança sem achados):
+  1. Leitura do banco feita de manhã vale como fim do dia anterior
+     (dia_da_foto), mas já traz o que entrou ou saiu cedo naquele dia: o
+     estimado de hoje e a previsão só somam o que tiver data depois do dia em
+     que o banco deu o saldo (v_poupanca.data_corte), sem contar duas vezes.
+  2. Sem linha em config, a view usa o mesmo padrão da coluna (0,5%) e a
+     previsão usa horizonte 3, como a tela.
+  3. Teste 24 reforçado: começa no ciclo atual, leitura da manhã, previsto
+     vencido no ciclo atual (conta uma vez, a partir de hoje) e previsto de
+     ciclo fechado (não conta).
+- Testes: 24_poupanca_rendimento (18); o 23 fixa a taxa em zero nas contas que
+  não tratam de rendimento.

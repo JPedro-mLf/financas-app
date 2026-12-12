@@ -94,8 +94,7 @@ select json_build_object(
   'execucoes', (select count(*) from execucoes), 'saldos', (select count(*) from saldos),
   'descontos', (select count(*) from descontos_folha), 'config', (select count(*) from config),
   'transacoes', (select count(*) from transacoes_bancarias), 'contas', (select count(*) from contas_pluggy),
-  'conexoes', (select count(*) from conexoes_pluggy), 'regras', (select count(*) from regras_categoria),
-  'fotos_saldo', (select count(*) from historico_saldos)
+  'conexoes', (select count(*) from conexoes_pluggy), 'regras', (select count(*) from regras_categoria)
 )::text as r;
 rollback;
 '@ | Set-Content -Encoding utf8 $conta
@@ -110,6 +109,51 @@ Write-Host "Teste:   $cTeste"
 Write-Host "Oficial: $cOficial"
 if ($cTeste -ne $cOficial) { throw 'Contagens diferentes: conferir antes de usar o teste.' }
 Write-Host 'Copia conferida: contagens iguais.'
+
+# O oficial pode estar atras do teste (migrations so em teste): o que elas
+# semeiam na hora do reset (com o banco vazio) e refeito aqui sobre os dados
+# copiados. Cada passo so roda se a migration correspondente existir.
+$pos = Join-Path $copia 'pos_copia.sql'
+@'
+begin;
+do $$
+begin
+  if to_regclass('public.historico_saldos') is null then return; end if;
+  -- 14.43: a poupanca do Bradesco sai do "Saldo de hoje".
+  update contas_pluggy c set eh_poupanca = true
+   where c.tipo = 'BANK' and c.subtipo = 'SAVINGS_ACCOUNT' and c.banco = 'Bradesco'
+     and not exists (select 1 from contas_pluggy o where o.user_id = c.user_id and o.eh_poupanca)
+     and c.conta_pluggy_id = (select c2.conta_pluggy_id from contas_pluggy c2
+                               where c2.user_id = c.user_id and c2.tipo = 'BANK'
+                                 and c2.subtipo = 'SAVINGS_ACCOUNT' and c2.banco = 'Bradesco'
+                               order by c2.conta_pluggy_id limit 1);
+  perform _categoria_poupanca(user_id, 'despesa'), _categoria_poupanca(user_id, 'receita') from config;
+  insert into historico_saldos (user_id, conta_pluggy_id, data, saldo, dado_em, lido_em)
+  select c.user_id, c.conta_pluggy_id, dia_da_foto(x.ultima_atualizacao), c.saldo,
+         x.ultima_atualizacao, coalesce(c.saldo_em, now())
+    from contas_pluggy c
+    join conexoes_pluggy x on x.user_id = c.user_id and x.item_id = c.item_id
+   where c.saldo is not null and x.ultima_atualizacao is not null
+  on conflict do nothing;
+  -- 20261212000001: pares automaticos 'interna' da poupanca voltam ao motor.
+  with alvo as (
+    select s.id, s.vinculo_id from transacoes_bancarias s
+      join contas_pluggy c on c.user_id = s.user_id and c.conta_pluggy_id = s.conta_pluggy_id
+     where c.eh_poupanca and s.estado = 'vinculada' and s.vinculo_tipo = 'interna'
+       and s.vinculo_automatico and not s.bloquear_auto)
+  update transacoes_bancarias t
+     set estado = 'para_revisar', vinculo_tipo = null, vinculo_id = null,
+         vinculo_automatico = false, atualizada_em = now()
+   where t.vinculo_tipo = 'interna' and t.vinculo_automatico and not t.bloquear_auto
+     and (t.id in (select id from alvo) or t.id in (select vinculo_id from alvo));
+  -- O que a sincronizacao faz depois de gravar: passa o motor.
+  perform casar_transacoes_bancarias(user_id) from config;
+end $$;
+commit;
+'@ | Set-Content -Encoding utf8 $pos
+Invoke-Supabase 'rror' @('--workdir', $repo, 'db', 'query', '--linked', '--yes', '-f', $pos)
+Remove-Item -Force $pos
+Write-Host 'Pos-copia aplicado (poupanca, categorias, fotos de saldo, motor).'
 } finally {
   Remove-Item -Force -ErrorAction SilentlyContinue $dump, $restaurar
 }
