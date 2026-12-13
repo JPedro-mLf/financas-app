@@ -3021,7 +3021,7 @@ Construção (migration 20261212000002_poupanca_rendimento):
   não tratam de rendimento. Total da bateria: 322 testes, passando no ambiente
   de testes e no oficial (13/12/2026).
 
-### 14.45 Mesma transação gravada duas vezes (13/12/2026) [no ambiente de testes]
+### 14.45 Mesma transação gravada duas vezes (13/12/2026) [publicado no oficial em 13/12/2026]
 
 Relato do usuário: Pix do Bradesco para conta própria ("PIX ENVIADO - DES:
 <nome do titular> ...") aparecia para revisar, embora "DES" + o nome do
@@ -3069,4 +3069,9 @@ Correção (migration `20261213000001_duplicadas_pluggy`, função `pluggy-sync`
 - Efeito simulado no oficial: 16 cópias apagadas, 4 lançamentos em dobro
   removidos, fila de revisão 578 → 573 (sai o Pix para si; entra um resgate
   de aplicação que estava preso a uma cópia).
-- Testes: 25_duplicadas_pluggy (20); 342 no total, todos passando no teste.
+- Testes: 25_duplicadas_pluggy (20); 342 no total, todos passando no teste
+  e no oficial.
+- Publicação no oficial (13/12/2026): backup completo antes; nenhum grupo
+  duplicado restante depois; a fila de revisão caiu os mesmos 5 itens da
+  simulação (o total absoluto era maior porque a simulação usou a cópia de
+  testes, anterior às últimas sincronizações).
