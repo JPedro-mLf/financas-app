@@ -146,6 +146,10 @@ begin
          vinculo_automatico = false, atualizada_em = now()
    where t.vinculo_tipo = 'interna' and t.vinculo_automatico and not t.bloquear_auto
      and (t.id in (select id from alvo) or t.id in (select vinculo_id from alvo));
+  -- 20261213000001: copias da mesma transacao da Pluggy viram uma so.
+  if to_regprocedure('public.consolidar_duplicadas_pluggy(uuid)') is not null then
+    perform consolidar_duplicadas_pluggy();
+  end if;
   -- O que a sincronizacao faz depois de gravar: passa o motor.
   perform casar_transacoes_bancarias(user_id) from config;
 end $$;

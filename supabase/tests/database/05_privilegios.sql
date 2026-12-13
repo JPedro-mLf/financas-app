@@ -76,7 +76,7 @@ select is(
 select is(
   (select string_agg(p.proname, ', ') from pg_proc p join pg_namespace n on n.oid = p.pronamespace
    where n.nspname = 'public' and has_function_privilege('authenticated', p.oid, 'execute')
-     and (p.proname in ('_vincular', '_pagar_execucao', 'usuario_efetivo', 'aplicar_guarda_mfa', '_categoria_poupanca')
+     and (p.proname in ('_vincular', '_pagar_execucao', 'usuario_efetivo', 'aplicar_guarda_mfa', '_categoria_poupanca', 'consolidar_duplicadas_pluggy')
           or p.prorettype in ('trigger'::regtype, 'event_trigger'::regtype))),
   null, 'authenticated nao executa funcoes internas');
 

@@ -6,6 +6,254 @@
 
 ---
 
+## 0. Guia para um app novo (base para outras pessoas)
+
+> Seção escrita em 13/12/2026 para servir de base a apps iguais para outras
+> pessoas: mesmo motor de cálculo, mesmas funcionalidades, cada um com seu
+> próprio projeto Supabase, repositório, conta Pluggy e dados. **Comece por
+> aqui.** As seções 1 a 13 são a especificação original e as 14.x são o diário
+> das decisões, na ordem em que foram tomadas. Quando uma seção antiga diverge
+> do que está aqui, vale esta seção e a 14.x mais recente.
+>
+> Este repositório é **público**. Este documento lista **nomes** de segredos,
+> onde ficam e para que servem — **nunca valores**. Cada pessoa tem os seus.
+
+### 0.1 Arquitetura atual
+
+```
+Bancos da pessoa ──▶ Meu Pluggy (meu.pluggy.ai, grátis, atualiza ~1x/dia)
+                          │  (somente leitura, API da Pluggy)
+pg_cron (08:30 e 21:30) ──▶ pg_net ──▶ Edge Function pluggy-sync
+                                          │ grava (SUPABASE_DB_URL), descarta CPF/conta
+                                          ▼
+                        Postgres: tabelas + RLS + MFA + motor (views e funções SQL)
+                                          │ casar_transacoes_bancarias(), v_fluxo, ...
+                                          ▼
+                        PWA (Vite/TS) no GitHub Pages ── login com senha + TOTP
+                                          ▲
+                        Web Push (VAPID) ─┘  aviso de "itens para revisar"
+GitHub Actions: deploy do app, keepalive diário (o plano Free pausa sem uso),
+disparo manual da sincronização.
+```
+
+Princípios que valem para todo app derivado:
+- Nenhum cálculo financeiro no front-end: o app só exibe o que as views
+  devolvem (seção 3).
+- O banco recusa qualquer sessão sem MFA (aal2), inclusive chamadas diretas à
+  API (14.32).
+- A sincronização só lê dos bancos (GET). Documento do outro lado de um Pix é
+  comparado com o CPF do dono e descartado: só fica o booleano
+  `transferencia_propria` (14.8).
+- Toda mudança vai primeiro para um projeto de testes; o oficial só depois de
+  aprovada (14.40).
+
+### 0.2 Contas e serviços (por pessoa)
+
+| Serviço | Para quê | Observação |
+|---|---|---|
+| GitHub (repositório público) | código, GitHub Pages, Actions | Pages grátis exige repo público; segredos nunca vão para o repo |
+| Supabase (conta própria da pessoa) | banco, Auth, Edge Function, pg_cron, Vault | Plano Free: 2 projetos ativos por conta e pausa após 1 semana sem uso. Com projeto de testes, a pessoa usa os 2 da conta dela |
+| Pluggy: Dashboard + Meu Pluggy (conta própria) | ler contas, saldos e transações | Meu Pluggy: mesmo titular, até 5 conexões, uso não comercial; autorização vence em 1 ano |
+| Aplicativo autenticador (TOTP) no celular | segundo fator do login | obrigatório: sem fator verificado o app não entra |
+| Máquina de quem administra | Node 20+, Supabase CLI (`npx supabase`), Docker Desktop | Docker é exigido pelo `db dump` (backups) |
+
+### 0.3 Credenciais, IDs e configurações
+
+**Na Edge Function `pluggy-sync`** (Supabase › Edge Functions › Secrets, ou
+`npx supabase secrets set --env-file <arquivo temporário>`):
+
+| Nome | Tipo | Para quê |
+|---|---|---|
+| `PLUGGY_CLIENT_ID` / `PLUGGY_CLIENT_SECRET` | segredo | autenticar na API da Pluggy a cada execução (a apiKey não é guardada) |
+| `PLUGGY_ITEMS` | segredo | lista `Banco:itemId,Banco:itemId`; o rótulo `Banco` vira `contas_pluggy.banco` e algumas regras do motor dependem dele (ex.: padrões de texto de um banco) |
+| `OWNER_USER_ID` | interno | UUID do usuário no Auth do projeto: dono de tudo que a sincronização grava e destinatário das notificações |
+| `OWNER_CPF` | segredo (dado pessoal) | só dígitos; reconhecer transferência entre contas do próprio titular. Opcional |
+| `SYNC_SECRET` | segredo | cabeçalho `x-sync-secret` do disparo manual (GitHub Actions) |
+| `SYNC_SECRET_CRON` | segredo (≥ 32 caracteres) | cabeçalho do disparo agendado; o mesmo valor fica no Vault |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | público / segredo | assinar o Web Push. Par novo por app (`npx web-push generate-vapid-keys`) |
+| `VAPID_SUBJECT` | público | contato exigido pelo protocolo (endereço do app ou `mailto:`) |
+| `SUPABASE_DB_URL` | segredo, automático | injetado pelo Supabase; a função grava direto no Postgres por ele |
+
+**No Vault do banco** (SQL Editor, uma vez por projeto):
+
+| Nome | Para quê |
+|---|---|
+| `pluggy_sync_url` | `https://<ref-do-projeto>.supabase.co/functions/v1/pluggy-sync`, chamado pelo pg_cron via pg_net |
+| `pluggy_sync_secret` | mesmo valor de `SYNC_SECRET_CRON`. Sem os dois, o agendamento não dispara nada (é o caso do projeto de testes) |
+
+**No GitHub** (repositório › Settings › Secrets and variables › Actions). Os
+nomes atuais carregam a história deste app (`_V2` = oficial; sem sufixo =
+testes); num repositório novo, prefira nomes neutros e ajuste os YAML:
+
+| Nome atual | Nome sugerido | Usado por | Sigilo |
+|---|---|---|---|
+| `SUPABASE_URL_V2` | `SUPABASE_URL` | `deploy.yml` (build), `keepalive.yml`, `sync.yml` | público (vai no app) |
+| `SUPABASE_PUBLISHABLE_KEY_V2` | `SUPABASE_PUBLISHABLE_KEY` | `deploy.yml`, `keepalive.yml` | público por desenho (a proteção é RLS + MFA) |
+| `SYNC_SECRET_V2` | `SYNC_SECRET` | `sync.yml` (disparo manual) | segredo |
+| `SUPABASE_URL` / `SUPABASE_ANON_KEY` | `SUPABASE_URL_TESTE` / `SUPABASE_PUBLISHABLE_KEY_TESTE` | build do app de testes, keepalive do teste | público |
+
+**No código** (troque em cada app): a chave VAPID pública em
+`app/src/lib/notificacoes.ts` (`VAPID_PUBLICA`, igual à do secret); o caminho
+`/financas-app/` em `app/vite.config.ts` (`BASE_PATH`, id do manifest) e em
+`.github/workflows/deploy.yml`; o nome do app no manifest, em `index.html`, no
+login e no título da notificação (`pluggy-sync`); o `project_id` em
+`supabase/config.toml`. O endereço antigo `/v2/` (`VITE_ENDERECO_ANTIGO`) é
+legado deste app e não vai para os novos.
+
+**Variáveis de build do app** (`app/.env` local, fora do git; modelo em
+`app/.env.example`): `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (a chave
+publishable), `VITE_AMBIENTE` (faixa "teste"), `BASE_PATH`.
+
+**Que nunca vão para lugar nenhum**: senha do banco Postgres (gerenciador de
+senhas; a CLI pede quando precisa), token de login da CLI (`npx supabase
+login`), chave `service_role`/`sb_secret_` (nenhum código usa; desative as
+chaves legacy e use só as novas publishable/secret), senha e segredo TOTP do
+usuário.
+
+**Na máquina de quem administra** (fora do repositório; uma pasta por pessoa
+para não misturar projetos):
+
+| Local | Conteúdo | Para quê |
+|---|---|---|
+| `%USERPROFILE%\.financas\pluggy.env` | `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`, `PLUGGY_ITEMS`, `SYNC_SECRET_V2`, `OWNER_CPF`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` | fonte para `secrets set` e para os scripts locais, sem exibir valores |
+| `%USERPROFILE%\.financas\v2\` | cópia de `supabase/` ligada ao projeto **oficial** | todo `db push`, `db dump` e `functions deploy` no oficial passa por `--workdir` aqui; a raiz do repositório fica ligada ao projeto de **testes**, para um comando rotineiro nunca cair no oficial |
+| `supabase/.temp/` (raiz, fora do git) | ligação da raiz com o projeto de testes | gerado por `supabase link` |
+| pasta de backups, irmã do repositório | `schema.sql`, `data.sql`, `roles.sql` por data | backup antes de toda mudança no banco da nuvem |
+
+Para outra pessoa: `%USERPROFILE%\.financas-<pessoa>\{oficial, copia,
+pluggy.env}` e uma pasta de backups própria. O script
+`scripts/copiar-oficial-para-teste.ps1` tem esses caminhos fixos no topo:
+ajuste por app e mantenha a trava que recusa rodar se teste e oficial forem o
+mesmo projeto.
+
+### 0.4 Passo a passo para montar um app novo
+
+1. **Contas** da pessoa: GitHub (repositório público novo, ex.
+   `financas-<pessoa>`), Supabase, Pluggy (Dashboard + Meu Pluggy com o CPF
+   dela). Na máquina: Node 20+, Docker Desktop.
+2. **Código**: copie o `main` atual para o repositório novo e aplique os
+   ajustes de 0.3 ("No código") e de 0.5 (personalização).
+3. **Chaves VAPID** novas; a pública em `app/src/lib/notificacoes.ts`, o par no
+   `pluggy.env` da pessoa.
+4. **Projeto Supabase** em `sa-east-1` (não muda depois), senha do banco forte.
+   API Keys: use as novas (publishable/secret) e desative as legacy.
+5. **Ligar a CLI**: `npx supabase login`;
+   `npx supabase --workdir <pasta-oficial> link --project-ref <ref-do-projeto>`.
+6. **Estrutura do banco**: `npx supabase --workdir <pasta-oficial> db push`
+   aplica todas as migrations em ordem (tabelas, RLS, privilégios mínimos, MFA
+   no banco, pg_cron/pg_net e os horários da sincronização). Depois
+   `npx supabase --workdir <pasta-oficial> test db --linked`: **todos** os testes
+   precisam passar.
+7. **Auth** no painel: e-mail ligado, **"Allow new users to sign up"
+   desligado** (crie o usuário pelo painel, então dá para desligar antes), MFA
+   TOTP habilitado, Site URL = endereço do GitHub Pages.
+8. **Primeiro usuário**: Authentication › Users › Add user (Auto Confirm).
+   Anote o UUID (`OWNER_USER_ID`). Cadastre o fator TOTP (ver pendência em
+   0.6: hoje o app não oferece o primeiro cadastro).
+9. **Pluggy**: conecte os bancos no Meu Pluggy; no Dashboard, crie a aplicação
+   (`CLIENT_ID`/`SECRET`) e autorize o conector Meu Pluggy; anote cada `itemId`
+   e monte `PLUGGY_ITEMS`. Nunca apague nem recrie itens (gasta a cota de
+   histórico). Opcional, uma vez: `integracao/reconhecimento.mjs` (somente
+   leitura) para conhecer os textos de cada banco.
+10. **Segredos da função** (0.3), por `secrets set --env-file` com um arquivo
+    temporário apagado em seguida.
+11. **Publicar a função**:
+    `npx supabase --workdir <pasta-oficial> functions deploy pluggy-sync --no-verify-jwt`
+    (a porta é o `x-sync-secret`). Primeira carga: chame a função com
+    `{"dias": 365, "simular": true}`, confira as contagens, faça backup e rode
+    `{"dias": 365}`.
+12. **Vault**: crie `pluggy_sync_url` e `pluggy_sync_secret`; confira os jobs em
+    `cron.job` e, no horário seguinte, a resposta 200 em `net._http_response`.
+13. **GitHub**: Pages com Source = GitHub Actions; os secrets de 0.3. Um push
+    no `main` publica o app; o keepalive roda todo dia.
+14. **Primeiro uso** (no app): Configuração (dias de fechamento e vencimento,
+    horizonte, juros do cheque especial, rendimento da poupança, categorias,
+    valores fixos, saldo de hoje), notificações (Ativar e Testar).
+15. **Rotina**: backup antes de toda mudança no banco (seção 0.7); renovar a
+    autorização do Meu Pluggy antes de 1 ano.
+
+### 0.5 O que é particular de cada pessoa
+
+Parâmetros e regras que hoje refletem o dono deste app. Confira um a um com a
+pessoa antes de rodar as migrations no projeto dela:
+
+- **Dia do salário e rótulo do ciclo** — `data_recebimento()`
+  (`20260826000003_funcoes_calendario.sql`) é fixo: penúltimo dia do mês, com
+  sábado/domingo voltando para sexta, sem feriados. `ciclo()` supõe salário no
+  fim do mês financiando o mês seguinte. Quem recebe no 5º dia útil ou em
+  outra data precisa desta regra em `config` (é a mudança mais importante para
+  um app novo: todo o motor depende dela).
+- **Cartão** — `config.dia_fechamento`/`dia_vencimento` (padrões 27/3 são
+  deste dono) e `fatura_vence()` supõe vencimento no mês seguinte ao
+  fechamento. Um só par de dias para todos os cartões.
+- **Salário no extrato** — o motor procura o depósito do salário com 5 dias de
+  antecipação e tolerâncias de 10% (automático) e 40% (sugestão)
+  (`casar_transacoes_bancarias`). Descontos em folha (`descontos_folha`) são
+  percentuais ou valores fixos, sem tabela progressiva: para aposentado,
+  autônomo ou estagiário a folha pode ficar vazia (o motor tolera).
+- **Taxas** — juros do cheque especial (padrão 8,965% a.m.) e rendimento da
+  poupança (padrão 0,5% a.m.): ajustáveis na Configuração.
+- **Conta poupança** — a migration `20261211000001` marca a poupança pelo
+  nome do banco (`Bradesco`, decisão deste dono) e só aceita uma por pessoa.
+  Num projeto novo a marcação não acha nada (a migration roda antes da
+  primeira sincronização): marque `contas_pluggy.eh_poupanca` à mão depois da
+  primeira carga, ou crie a escolha na Configuração (pendência em 0.6). Quem
+  guarda em CDB, Tesouro ou "cofrinho" usa outro tipo de conta e outro
+  rendimento.
+- **Padrões de texto dos bancos** — pagamento de fatura, crédito de fatura
+  parcelada, pares que se anulam, Pix no crédito, juros/tarifas, rendimento da
+  poupança: reconhecidos por textos dos bancos deste dono (Nubank, PicPay,
+  Santander, BB, Bradesco). Com outros bancos, rode o reconhecimento e confira
+  os textos reais; sem isso, um pagamento de fatura pode contar duas vezes.
+- **Transferências do próprio titular** — reconhecidas pelo `OWNER_CPF`
+  (quando o banco manda o documento) e pelo par nas contas conectadas.
+  Entrada do próprio CPF sem par conta como dinheiro novo; saída sem par é
+  ignorada depois de 3 dias (14.37). Pergunte quais contas a pessoa não vai
+  conectar.
+- **Depósito em dinheiro sempre é receita** — decisão deste dono (14.36).
+- **Meios de pagamento** — enum fixo (crédito, débito, pix, dinheiro, boleto,
+  folha); quem usa vale-refeição/alimentação precisa de um valor novo.
+- **Horários da sincronização** — 08:30 e 21:30 (Brasília), escolhidos pelos
+  horários em que o Meu Pluggy atualiza os bancos deste dono; e o corte de 12
+  horas da foto de saldo (`dia_da_foto`).
+- **Categorias** — não há categorias iniciais além das de sistema (Juros e
+  tarifas, Fatura parcelada, Depósitos em dinheiro, Guardar/Resgate da
+  poupança). Combine a lista com a pessoa.
+- **Identidade** — nome do app, ícones, caminho no GitHub Pages, título das
+  notificações.
+
+### 0.6 Pendências conhecidas (o que o app ainda não faz)
+
+- **Primeiro fator TOTP**: o app desloga conta sem fator verificado e o painel
+  do Supabase não cadastra fator. Hoje é preciso cadastrar por fora (pequeno
+  script com `supabase-js`: login, `auth.mfa.enroll`, `challengeAndVerify`).
+  Para os apps novos, vale permitir o cadastro na tela de login.
+- **Escolher a conta poupança na Configuração** (hoje é por migration/SQL).
+- **Banner de saúde da sincronização**, **regras de categoria** e
+  **conexões** na Configuração, e **"Criar parcelamento" a partir de uma
+  transação**: previstos em 14.11/14.20, não implementados.
+- **Conciliação de faturas** (Fase F, `v_faturas_conciliacao`): não
+  implementada.
+- **Criptografia da descrição** (seção 2, Fase 2): adiada; as descrições das
+  transações ficam em claro no banco (protegidas por RLS + MFA).
+
+### 0.7 Rotina de mudanças (vale para todos os apps)
+
+1. Mudança nova: migration no repositório, aplicada primeiro no projeto de
+   **testes** (`npx supabase db push --linked`, raiz do repo), com teste pgTAP
+   novo em `supabase/tests/database/` e `test db --linked` passando.
+2. App de testes: push no branch `teste` publica em `/<repo>/teste/`.
+3. Para testar com dados reais: `scripts/copiar-oficial-para-teste.ps1
+   -Confirmar` (faz backup do teste, copia o oficial, confere contagens).
+4. Aprovado: **backup completo do oficial** (`db dump` de schema, dados e
+   papéis; Docker ligado), copiar migrations/testes/função para a pasta do
+   oficial, `db push`, `test db`, `functions deploy` se a função mudou, e
+   merge de `teste` em `main` (publica o app).
+5. Nunca imprimir segredos; scripts mostram só contagens; dados de teste são
+   fictícios (o repositório é público).
+
+---
+
 ## 1. Objetivo
 
 Substituir uma planilha Excel/VBA de controle orçamentário pessoal por um sistema com:
@@ -55,25 +303,45 @@ O que efetivamente protege, e é obrigatório:
 mantendo valores e categorias em claro. Preserva os cálculos.
 Não implementar na v1.
 
+> **Estado atual (dez/2026):** continua adiada, sem decisão nova depois da
+> reavaliação pedida em 14.2. As descrições das transações do banco (que trazem
+> nomes de terceiros e do próprio titular) ficam em claro, protegidas por RLS +
+> MFA obrigatório no banco (14.32). Num app novo, decidir de novo por pessoa.
+
 ---
 
 ## 3. Arquitetura
 
+> **Como ler as seções 3 a 9:** elas nasceram como a especificação da v1 e
+> receberam notas de "estado atual". O detalhe de cada mudança posterior está
+> nas seções 13 e 14 (diário cronológico, em que só se acrescenta). Quando um
+> trecho antigo diverge de uma 14.x mais nova, vale a 14.x.
+
+Estado atual (dez/2026):
+
 ```
-App PWA (celular)          →  entrada de dados
-   ↓ HTTPS + Supabase JS
-Supabase PostgreSQL        →  tabelas + Auth + RLS
+meu.pluggy.ai (Open Finance, autorização por banco)
+   ↓ conector MeuPluggy (id 200), um item por banco
+API da Pluggy (somente leitura)
+   ↑ GET, a cada execução
+Edge Function pluggy-sync  ←  pg_cron (2x/dia) via pg_net; endereço e segredo no Vault (14.41)
+   ↓ grava direto no Postgres (SUPABASE_DB_URL), lista fixa de campos
+Supabase PostgreSQL        →  tabelas + Auth (senha + TOTP) + RLS + MFA no banco (14.32)
    ↓
-Views e funções SQL        →  motor de cálculo (competência, previsão)
-   ↓
-App no celular (Resumo, Ciclo, Extrato, Poupança...)
+Views e funções SQL        →  motor de cálculo (competência, previsão, casamento)
+   ↓ HTTPS + Supabase JS (chave publishable; sessão aal2)
+App PWA no celular (Lançar, Parcelas, Ciclo, Extrato, Revisar, Resumo, Poupança)
+   ↑ Web Push (VAPID) enviado pela pluggy-sync depois do motor (14.39)
 ```
 
 | Camada | Tecnologia | Custo |
 |---|---|---|
 | Banco + Auth | Supabase Free (PostgreSQL) | R$ 0 |
+| Sincronização bancária | Pluggy via Meu Pluggy (uso pessoal) + Edge Function `pluggy-sync` | R$ 0 |
+| Agendamento | `pg_cron` + `pg_net` + Vault do próprio Supabase (14.41) | R$ 0 |
+| Notificações | Web Push com chaves VAPID próprias do app (14.39) | R$ 0 |
 | Front-end | PWA estática, GitHub Pages | R$ 0 |
-| Anti-pausa | GitHub Actions (cron diário) | R$ 0 |
+| GitHub Actions | deploy, anti-pausa diária (`keepalive.yml`) e disparo manual da sincronização (`sync.yml`) | R$ 0 |
 
 **Princípio arquitetural central:** nenhum cálculo financeiro ocorre no front-end.
 Todas as telas exibem os mesmos números, produzidos pelas mesmas views.
@@ -86,13 +354,44 @@ Divergência entre telas torna-se estruturalmente impossível.
 O mês financeiro do usuário **não é o mês do calendário**. Ele começa no dia em que
 o salário cai.
 
-### Parâmetros confirmados
+### Parâmetros confirmados (desta pessoa)
 
 | Parâmetro | Valor |
 |---|---|
 | Dia de recebimento | Penúltimo dia do mês; se cair em sábado ou domingo, antecipa para a sexta anterior |
 | Fechamento da fatura | Dia 27 (cartões fecham 27 ou 28; adota-se o mais cedo para todos) |
 | Vencimento da fatura | Dia 03 do mês seguinte (a maioria vence 05, um vence 03; adota-se 03 para todos) |
+
+> **São parâmetros do dono deste app, não regras do motor.** Os valores acima
+> (e os exemplos de datas desta seção e da 5) valem para esta pessoa. Num app
+> novo, confirmar cada um com a pessoa antes de rodar as migrations. Ver
+> "Parâmetros desta pessoa" logo abaixo.
+
+### Parâmetros desta pessoa (o que muda num app novo)
+
+Pontos em que o código atual traz uma escolha deste usuário. Alguns já são
+editáveis na Configuração; os demais estão fixos no SQL ou no front-end e
+precisam ser revistos (ou virar configuração) para outra pessoa:
+
+| Parâmetro | Onde está hoje | Situação |
+|---|---|---|
+| Regra do dia do salário (penúltimo dia, fim de semana → sexta; sem feriados) | `data_recebimento()` (seção 5) e o dia 28 gravado nos valores fixos de folha (`app/src/pages/valoresFixos.ts`) | **Fixa no código** (14.40). Muda o recorte de todos os ciclos |
+| Rótulo do ciclo = mês seguinte ao do salário | `ciclo()` (seção 5) | **Fixa.** Só faz sentido para quem recebe perto do fim do mês |
+| Vencimento sempre no mês seguinte ao fechamento | `fatura_vence()` (premissa da seção 5) | **Fixa.** Um único fechamento/vencimento para todos os cartões |
+| Fechamento 27 e vencimento 3 | padrão da tabela `config` e da tela de Configuração | Editável; os padrões são deste usuário (exemplo, não regra) |
+| Taxa do cheque especial (8,965% a.m.) | padrão de `config.taxa_cheque_especial` e da tela | Editável; o padrão é do banco deste usuário |
+| Taxa da poupança (0,5% a.m.) | `config.taxa_poupanca` (14.44) | Editável; regra geral da caderneta |
+| Qual conta é a poupança | `contas_pluggy.eh_poupanca`, marcada por migration pelo nome do banco (14.43) | **Fixa na migration**; sem tela |
+| Salário: ciclo de `data + 5 dias`, tolerâncias de 10% (automático) e 40% (sugestão) | motor (14.23) | **Fixas** |
+| Depósito em dinheiro é sempre receita | motor (14.36) | **Decisão pessoal fixa** |
+| Transferência do próprio CPF sem par ignorada depois de 3 dias | motor (14.37) | **Fixa** |
+| Padrões de texto dos bancos (pagamento de fatura, fatura parcelada, pares neutros, Pix no crédito, rendimento da poupança) | funções do motor (14.24, 14.25, 14.28, 14.33, 14.36, 14.43) | **Fixos**; levantados com os bancos deste usuário |
+| Fuso `America/Sao_Paulo` e corte de 12 h do dia da foto do saldo | `dia_da_foto` e views da poupança (14.43) | **Fixos**; o corte foi calibrado pelos bancos deste usuário |
+| Horários da sincronização (08:30 e 21:30) | `cron.schedule` (14.41) | **Fixos**; escolhidos pelos horários de atualização dos bancos deste usuário |
+| Meios de pagamento (sem vale-refeição/alimentação) | enum `meio_pagamento` (seção 6) e listas das telas | **Fixos** |
+| Descontos em folha (percentual ou valor fixo, sem tabela progressiva) | `descontos_folha` (14.23) | Opcional: sem folha, fica vazio |
+| Categorias iniciais | só as de sistema são criadas pelo motor (seção 6); as demais o usuário criou à mão | Por pessoa |
+| Nome do app, caminho no GitHub Pages, ícones, título da notificação | front-end e `pluggy-sync` (14.38, 14.40) | Por repositório |
 
 ### Regra de competência de caixa
 
@@ -174,6 +473,13 @@ $$;
 > **Premissa embutida:** `dia_vencimento < dia_fechamento` (03 < 27), portanto o
 > vencimento cai sempre no mês seguinte ao fechamento. Se isso mudar, revisar
 > `fatura_vence`.
+>
+> **Estado atual:** desde `20261128000001_calendario_por_usuario` (14.18),
+> `fatura_fecha`, `fatura_vence`, `ciclo_caixa` e `fatura_vencimento_no_ciclo`
+> têm versão com `uid` (leem a `config` do dono da linha). A premissa acima
+> continua no código: um cartão que vence no mesmo mês do fechamento (ex.:
+> fecha 5, vence 15) teria o vencimento calculado um mês adiantado. Num app
+> novo, conferir os cartões da pessoa.
 
 ### Intervalo de datas de um ciclo (acrescentado em uso real)
 
@@ -281,7 +587,7 @@ execucoes (
 descontos_folha (
   id uuid primary key, user_id uuid not null,
   descricao text not null,
-  percentual numeric(6,4),                   -- ex.: 8.4500 para INSS
+  percentual numeric(6,4),                   -- ex.: percentual do INSS
   valor_fixo numeric(12,2),                  -- alternativa ao percentual
   ativo boolean not null default true,
   check (num_nonnulls(percentual, valor_fixo) = 1)
@@ -294,6 +600,27 @@ saldos (
   primary key (user_id, ciclo)
 )
 ```
+
+> **Estado atual do schema (dez/2026).** O bloco acima é o da v1. As
+> migrations em `supabase/migrations/` são a fonte da verdade; em resumo, o que
+> mudou depois:
+>
+> - **Colunas novas:** `config.taxa_cheque_especial` (seção 7) e
+>   `config.taxa_poupanca` (14.44); `saldos.data_apuracao` (seção 7, "Saldo de
+>   hoje"); `recorrentes.nome_banco` (14.21); `categorias.papel`
+>   (`guardar_poupanca`/`resgate_poupanca`, 14.43); `descontos_folha.categoria_id`
+>   (14.23); `avulsos.transacao_banco_id` (14.19).
+> - **Tabelas novas:** `transacoes_bancarias`, `contas_pluggy` (com
+>   `eh_poupanca`), `conexoes_pluggy`, `regras_categoria` (14.19);
+>   `inscricoes_push` (14.39, 14.42); `historico_saldos` (14.43); e
+>   `privado.testes_push`, fora da API (14.42).
+> - Os padrões de `config` (27, 3, taxa do cheque especial) são os deste
+>   usuário: exemplo, não regra (seção 4, "Parâmetros desta pessoa").
+> - **Categorias de sistema** que o motor cria quando precisa: "Juros e tarifas"
+>   (14.24), "Fatura parcelada (credito)" (14.25), "Depositos em dinheiro"
+>   (14.36), "Guardar na poupança" e "Resgate da poupança" (14.43, por papel).
+>   Não há categorias iniciais além dessas (`supabase/seed.sql` não insere
+>   dados); as demais são criadas por cada pessoa.
 
 ### Decisões de modelagem, com justificativa
 
@@ -322,7 +649,8 @@ saldos (
 
 ### Dado conhecido
 
-- INSS: **8,45%** do salário bruto. Demais descontos a cadastrar.
+- Os descontos em folha (INSS, seguro etc.) são cadastro de cada pessoa, na
+  Configuração. Nenhum percentual fica fixo no código.
 
 ---
 
@@ -355,6 +683,21 @@ em aberto; o design abaixo é o que foi construído e testado):
 | `v_saldo_acumulado` | Saldo acumulado até qualquer ciclo (passado, atual ou futuro), ancorado no último saldo apurado; nos ciclos futuros, desconta juros de cheque especial (`juros_cheque_especial`) |
 | `v_reserva_estimados` | Reserva acumulada dos itens `estimado`: soma de previsto − realizado nos ciclos já confirmados |
 | `v_gastos_por_categoria` | Total por categoria, por ciclo e por tipo — alimenta o ranking de gastos do Resumo |
+
+> **Estado atual (dez/2026).** `v_alertas` (14.35) e `v_reserva_estimados`
+> (14.18) continuam no banco, mas **nenhuma tela as usa** (legado; num app novo
+> podem ficar ou sair). Views criadas depois, todas `security_invoker`:
+>
+> | View | Seção | Usada pelo app |
+> |---|---|---|
+> | `v_ancora_saldo` | 7 ("Saldo de hoje") | Sim (Configuração) |
+> | `v_descontos_ciclo` | 14.23 | Indireta (entra em `v_fluxo`) |
+> | `v_banco_provisorio` | 14.19 | Indireta (entra em `v_fluxo`) |
+> | `v_para_revisar`, `v_revisadas`, `v_parceladas_banco`, `v_resumo_banco` | 14.19–14.21, 14.34 | Sim (Revisar) |
+> | `v_saude_conexoes` | 14.9, 14.19 | Não (banner pendente, 14.9) |
+> | `v_parcelamentos_cadastro`, `v_recorrentes_cadastro` | 14.40 | Sim (Parcelas, Configuração) |
+> | `v_saldo_real` | 14.43 | Sim (Resumo) |
+> | `v_poupanca`, `v_poupanca_projecao`, `v_movimentos_poupanca`, `v_extrato_poupanca` | 14.43, 14.44 | Sim (Poupança) |
 
 Decisões de design tomadas na implementação:
 
@@ -440,7 +783,8 @@ Decisões de design tomadas na implementação:
     seção 14, chega sozinho do banco). O ponto de partida é o saldo apurado
     informado pelo usuário: se ele for negativo, o ciclo seguinte já cobra juros.
   - **Taxa em `config.taxa_cheque_especial`** (fração; padrão `0.08965` =
-    8,965% a.m., juros de 8% + IOF), editável em Configuração como %. Taxa
+    8,965% a.m., juros de 8% + IOF, que é a taxa do banco deste usuário; num
+    app novo, usar a da pessoa), editável em Configuração como %. Taxa
     única é aproximação levemente pessimista: o IOF fixo de 0,38% incide só
     sobre o valor que *entrou* no negativo, não sobre o saldo inteiro todo mês.
   - **Limite conhecido:** olha só o saldo no **fim** do ciclo. Negativo apenas
@@ -484,6 +828,31 @@ Decisões de design tomadas na implementação:
 > `INSERT/UPDATE/DELETE` só para `authenticated`), `SELECT` nas views para
 > `authenticated`, e `EXECUTE` nas 5 funções de calendário para `authenticated`.
 
+> **Estado atual (dez/2026) — substitui a política de privilégios da v1
+> acima.** O modelo vigente:
+>
+> 1. **RLS do dono** em toda tabela (`user_id = auth.uid()`), como antes.
+> 2. **MFA obrigatório no próprio banco** (14.32), em três camadas:
+>    `pgrst.db_pre_request` = `checar_mfa_requisicao` (sessão sem aal2 recebe
+>    403 em tabela, view, RPC ou GraphQL); política **restritiva** `exige_mfa`
+>    (`sessao_com_mfa()`) em toda tabela do `public`; e `exigir_mfa()` na
+>    primeira linha de toda função SECURITY DEFINER exposta ao app.
+> 3. **Privilégios mínimos** (`20261128000000_endurecer_privilegios`,
+>    `20261130000002_alinhar_privilegios`, `20261201000003_reaplicar_seguranca`):
+>    `anon` não lê views nem executa funções do `public` (exceto as duas da
+>    checagem de MFA) e só tem leitura nas tabelas, que o RLS deixa vazia;
+>    `authenticated` lê e escreve nas tabelas de cadastro, só lê as tabelas da
+>    integração e as views, e escreve na integração apenas por RPC; funções
+>    internas fora do alcance do app; ninguém da API tem `TRUNCATE`; objetos
+>    futuros não nascem abertos (default privileges fechados).
+> 4. **Portões em teste pgTAP:** `02_rls_leak.sql`, `05_privilegios.sql` (varre o
+>    catálogo e falha se uma migration reabrir algo) e `14_mfa_obrigatorio.sql`.
+> 5. **Cadastro de contas desligado** no painel ("Allow new users to sign up")
+>    é parte do modelo (desligado nos dois projetos em 11/12/2026; 14.42).
+>
+> A Edge Function `pluggy-sync` grava pelo Postgres direto (papel
+> administrativo) e não passa por essas camadas (14.32).
+
 ---
 
 ## 9. Escopo do front-end (v1)
@@ -513,6 +882,15 @@ PWA instalável na tela inicial. Prioridade absoluta: **velocidade de lançament
    a partir do histórico inteiro, não do mês em exibição.
 7. **Configuração** — parâmetros do ciclo, categorias, descontos em folha,
    saldo apurado (conciliação usada pela previsão do horizonte).
+
+> **Estado atual (dez/2026).** A barra de abas é **Lançar, Parcelas, Ciclo,
+> Extrato, Revisar, Resumo e Poupança** (`app/src/main.ts`). A Configuração saiu
+> da barra e virou a engrenagem no topo de todas as telas (14.40). Ela edita os
+> parâmetros do ciclo, as taxas do cheque especial e da poupança, descontos em
+> folha, "Saldo de hoje", valores fixos (`recorrentes`, 14.40), notificações e
+> aparelhos (14.39, 14.42) e "Instalar o app" (14.38). Parcelas lista, cria,
+> edita e exclui parcelamentos (14.40). Revisar: 14.20, 14.34. Poupança: 14.43,
+> 14.44.
 
 As telas Ciclo, Extrato e Resumo mostram, abaixo do título, o **intervalo de
 datas do ciclo** em exibição (ex.: "28/08/2026 a 28/09/2026"), vindo de
@@ -546,7 +924,9 @@ recorrente, isso o app já cobre (Ciclo atual e Extrato); e excluir um avulso
 específico também (Extrato).
 
 > **Atualização:** a integração bancária, citada acima como fora do escopo da v1,
-> passou a ser a v2 -- ver seção 14.
+> passou a ser a v2 -- ver seção 14. Editar o cadastro de recorrentes e
+> parcelamentos pelo app também já existe (substituído por 14.40: valores fixos
+> na Configuração e aba Parcelas); o Table Editor não é mais necessário.
 
 > **Nota histórica (evolução em uso real):** as telas Ciclo atual e Extrato
 > não nasceram assim. Ciclo atual só deixava editar o valor realizado dos
@@ -614,7 +994,10 @@ específico também (Extrato).
 Os passos 2 e 3 são portões: não avançar sem eles verdes.
 
 > **Atualização (v2):** os passos 1–7 estão concluídos (seção 13); depois veio a
-> integração Open Finance (seção 14).
+> integração Open Finance (seção 14). Esta ordem é a histórica da v1: não
+> inclui Pluggy/Meu Pluggy, secrets da Edge Function, Vault + `pg_cron`, chaves
+> VAPID, desligar o cadastro de contas nem o fluxo teste → oficial. Para montar
+> um app novo, seguir a seção 0.
 
 ---
 
@@ -642,9 +1025,9 @@ Origem: planilha com as abas `Lançamentos`, `Lançamentos Diversos`,
 Decisões e descobertas que só apareceram ao migrar os dados de verdade:
 
 - **Formato numérico da planilha é dos EUA, não brasileiro:** vírgula separa
-  milhar e ponto é decimal (`R$3,765.60`), o oposto do que se assumiria à
+  milhar e ponto é decimal (`R$1,234.56`), o oposto do que se assumiria à
   primeira vista. Um parser inicial que assumia formato brasileiro cortava
-  valores acima de mil (ex.: `3765.60` virava `3.765`).
+  valores acima de mil (ex.: `1234.56` virava `1.234`).
 - **4 categorias antigas misturavam despesa e receita**
   (`Salário Folha Normal`, `Faturas Gerais`, `Empréstimo Bancos`,
   `Transporte`) -- o schema novo exige um tipo único por categoria. Resolvido
@@ -667,7 +1050,7 @@ Decisões e descobertas que só apareceram ao migrar os dados de verdade:
 - **`Contribuição INSS` e `Seguro de vida coorporativo` estavam
   categorizados como despesa recorrente da categoria "Salário Folha
   Normal"** -- exatamente o problema que a seção 6 já documentava. Migrados
-  para `descontos_folha` (INSS como 8,45% percentual, seguro como valor
+  para `descontos_folha` (INSS como percentual, seguro como valor
   fixo); as ocorrências históricas desses dois na antiga `Lançamentos` foram
   descartadas, já que `descontos_folha` é uma regra, não um lançamento.
 - **Bug de importação:** `fatura_fecha`/`fatura_vence` leem a linha de
@@ -698,13 +1081,13 @@ usado, sem nenhuma ocorrência histórica para consultar).
   tabelas não têm coluna própria de meio, o script busca as ocorrências reais
   já casadas em `Lançamentos` (mesma lógica de reconciliação da v1) e usa o
   meio mais frequente entre elas. Isso corrigiu palpites da v1 que estavam
-  errados -- ex.: "Financiamento Uno" e sua entrada, que a v1 chutou como
+  errados -- ex.: o financiamento do carro e sua entrada, que a v1 chutou como
   `debito` (parecia um financiamento bancário), na real são pagos por `pix`.
   *(Correção em out/2026, ver 14.15: o usuário informa que financiamentos e
   empréstimos são sempre pagos por débito direto automático.)*
 - **Nem todo item chamado "Pix" no nome é pago em pix de verdade.** Dois
-  parcelamentos com "Pix" na própria descrição (`Carona BJ-CG-BJ - Pix
-  parcelado`, `Pix Rifa Casamento...`) tiveram `Crédito` como meio
+  parcelamentos com "Pix" na própria descrição (do tipo `Compra X - Pix
+  parcelado`) tiveram `Crédito` como meio
   majoritário nas ocorrências reais marcadas pelo usuário. O dado real
   (preenchido com cuidado, linha a linha) prevalece sobre qualquer suposição
   a partir do texto da descrição.
@@ -731,6 +1114,7 @@ usado, sem nenhuma ocorrência histórica para consultar).
 ## 12. Fase 2 (não implementar agora)
 
 - Criptografia client-side do campo `descricao`.
+  Estado (dez/2026): continua adiada, sem decisão nova (ver nota na seção 2).
 - Calibração automática dos valores estimados a partir do histórico.
 - Metas de gasto por categoria.
 
@@ -747,7 +1131,10 @@ usado, sem nenhuma ocorrência histórica para consultar).
 - **Banco, dev/teste:** Supabase CLI local + Docker Desktop (WSL2). Permite
   rodar `supabase start` e `supabase test db` sem depender de conta cloud
   durante o desenvolvimento; a conta Supabase Cloud só entra no deploy
-  (fase 6).
+  (fase 6). O `project_id` local de `supabase/config.toml` é deste repositório
+  (`financas-app`); outro repositório na mesma máquina precisa de outro nome,
+  senão os containers locais colidem. O vínculo com o projeto cloud
+  (`supabase link`) fica em `supabase/.temp/`, fora do git.
 - **Front-end:** Vite + TypeScript + vanilla, sem framework, com
   `vite-plugin-pwa` para manifest e service worker. Router próprio por hash
   (`app/src/router.ts`), sem biblioteca de roteamento externa.
@@ -766,13 +1153,15 @@ usado, sem nenhuma ocorrência histórica para consultar).
 
 Todas as fases concluídas.
 
-- **Fase 6 (deploy):** projeto Supabase Cloud criado (`Finances-DB`, região
-  `sa-east-1`), `supabase link` + `supabase db push` feitos, RLS verificado
+- **Fase 6 (deploy):** projeto Supabase Cloud criado (o primeiro projeto,
+  região `sa-east-1`), `supabase link` + `supabase db push` feitos, RLS verificado
   também no cloud (zero linhas via `anon` real). Front-end publicado no
   GitHub Pages (`.github/workflows/deploy.yml`) com Action de anti-pausa
   diária (`keepalive.yml`). MFA cadastrado e testado na conta real, incluindo
   dois bugs só visíveis contra o Cloud (ver nota histórica da seção 9).
-- **Fase 7 (migração):** dados históricos da planilha `Controle de Despesas`
+  *Hoje esse primeiro projeto é o **projeto de testes** (14.40); o **projeto
+  oficial** é o criado na v2 (14.18, 14.38).*
+- **Fase 7 (migração):** dados históricos da planilha antiga
   migrados por completo -- ver seção 11 para as decisões e descobertas.
 
 ### Iterações pós-lançamento (uso real, ainda dentro da v1)
@@ -844,6 +1233,9 @@ o v1 será descontinuado para elas em dezembro/2026 **[verificado]**.
 
 **R1 (custo zero).** MeuPluggy é gratuito; Edge Functions e GitHub Actions ficam
 dentro dos planos gratuitos; nenhum serviço novo recebe cartão cadastrado.
+*Estado atual:* o agendamento usa `pg_cron`, `pg_net` e Vault do próprio
+Supabase (14.41), também no plano gratuito; o GitHub Actions ficou com deploy,
+anti-pausa e o disparo manual.
 
 **R2/R3 (segurança).**
 
@@ -861,14 +1253,19 @@ dentro dos planos gratuitos; nenhum serviço novo recebe cartão cadastrado.
 - Descrições de Pix trazem **nomes de terceiros**. Não é dado que cause fraude,
   mas é privacidade. A criptografia client-side de `descricao` (seção 12) ganha
   relevância e deve ser reavaliada assim que a integração estiver em uso.
+  *Estado atual:* sem decisão registrada; continua adiada (nota na seção 2).
 - O servidor MCP da Pluggy conectado ao Claude serve só para **documentação**.
   As ferramentas de escrita dele não injetam credencial, e **nenhum segredo é
   colado em chat**. Testes com credenciais rodam localmente no Claude Code.
 
 ### 14.3 Ambiente: projeto-cópia
 
+> **Resolvido (dez/2026):** o projeto-cópia virou o **projeto oficial** e o
+> projeto original virou o **projeto de testes** (14.18, 14.38, 14.40).
+> O texto abaixo é o plano da época.
+
 - **Projeto Supabase novo, cópia do atual [decidido].** O projeto atual
-  (`Finances-DB`) permanece **intacto** e é a referência. O novo ocupa o 2º e
+  (o original, da v1) permanece **intacto** e é a referência. O novo ocupa o 2º e
   último projeto do plano gratuito e precisa do próprio keepalive.
 - Criação: `supabase link` no projeto novo + `supabase db push` das mesmas
   migrations (nunca copiar tabelas à mão), depois as migrations da v2. Os 36
@@ -882,7 +1279,7 @@ dentro dos planos gratuitos; nenhum serviço novo recebe cartão cadastrado.
 - Consequência assumida: o histórico anterior à janela de ~12 meses da API só
   existe no projeto atual. Ver pendência sobre ciclos antigos em 14.15.
 - Destino do projeto-cópia depois de validado (virar produção ou ser
-  descartado): **em aberto** (14.15).
+  descartado): **em aberto** (14.15). *(Resolvido em 14.38: virou o oficial.)*
 
 ### 14.4 Fluxo ponta a ponta
 
@@ -903,6 +1300,23 @@ API da Pluggy ── webhooks transactions/created|updated|deleted ──▶ Edg
 GitHub Actions (cron) ──▶ Edge Function pluggy-sync
                           conferência diária (14 dias) + semanal (90 dias) + saúde das conexões
 ```
+
+> **Fluxo como foi construído (dez/2026)** — o desenho acima é o plano
+> original. Não existe `pluggy-webhook` (decisão de 14.16; o webhook fica como
+> opção futura), não há conferência semanal de 90 dias nem leitura de
+> `GET /bills`, e o disparo saiu do GitHub Actions (14.41):
+>
+> ```
+> pg_cron (08:30 e 21:30 de Brasília) ──▶ privado.disparar_sincronizacao()
+>    ──▶ pg_net (POST com x-sync-secret lido do Vault) ──▶ Edge Function pluggy-sync
+>        POST /auth · GET /items/{id} · GET /accounts · GET /v2/transactions (14 dias)
+>        ──▶ whitelist de campos (R3) ──▶ transacoes_bancarias, contas_pluggy,
+>            conexoes_pluggy, historico_saldos
+>        ──▶ casar_transacoes_bancarias(uid)  [SQL]
+>        ──▶ Web Push se entrou algo novo na fila (14.39)
+> ```
+>
+> O `sync.yml` do GitHub ficou só com disparo manual (`workflow_dispatch`).
 
 ### 14.5 Regras de contagem (princípio central)
 
@@ -926,6 +1340,25 @@ contas do próprio usuário, que não são gasto).
 | Tipos do cartão fora de compra (estorno, cashback, tarifa, operação de crédito contratada) | `para_revisar` | **Não**, só após confirmar |
 | Transferência própria (`transferencia_propria = true`) | `para_revisar`, sugestão "ignorar" | Não |
 | Transação removida pela Pluggy | `removida` | Não |
+
+> **Regras vigentes (dez/2026)** — a tabela acima é a original; mudou em:
+> - **Parceladas do cartão** não contam pela staging; a fonte são os
+>   parcelamentos cadastrados (14.21 item 1).
+> - **Pix/transferência a terceiro identificado** (documento do outro lado
+>   diferente do `OWNER_CPF`) conta na hora; desconhecido (sem documento) fica
+>   fora do saldo até revisar (14.21 item 4).
+> - **Transferência própria:** par entre duas contas conectadas vira `interna`
+>   sozinho e não conta (14.22, 14.33); sem par, não conta e é ignorada sozinha
+>   depois de 3 dias (14.37). Movimento com a conta poupança vira
+>   Guardar/Resgate (14.43).
+> - **Juros, tarifas e encargos** evidentes são confirmados sozinhos como
+>   despesa (14.22, 14.24, 14.36); **depósito em dinheiro** como receita (14.36);
+>   **crédito de fatura parcelada** como receita (14.25).
+> - **Pagamento de fatura** é reconhecido também por `PAGAMENTO` + descrição
+>   (14.33); **pares que se anulam** e **Pix no crédito** viram par neutro ou
+>   liquidação (14.24, 14.28).
+> - Crédito/débito só contam como provisórios **sem candidato** de casamento
+>   (14.16).
 
 **Invariante da contagem única.** Cada transação do banco contribui para saldo e
 previsão **no máximo uma vez, por exatamente um caminho**:
@@ -1006,11 +1439,28 @@ com "ignorar" a um toque, **sem ignorar automaticamente** no início — um Pix 
 si mesmo pode ser aporte numa conta de investimento (existe a categoria
 Investimentos) e ignorá-lo às escondidas apagaria um gasto real do planejamento.
 Automatizar o ignorar só depois de semanas de uso confirmando o padrão.
+*(Substituído por 14.22, 14.33 e 14.37: o par interno é automático, e a
+transferência própria sem par é ignorada sozinha depois de 3 dias; a poupança
+tem regra própria em 14.43.)*
+
+> **Pendente:** "Criar parcelamento" pré-preenchido a partir de uma compra
+> parcelada sem cadastro (item 5 acima) **não foi implementado** (14.20). Hoje a
+> aba Revisar mostra "sem parcelamento cadastrado" e o usuário cadastra na aba
+> Parcelas.
 
 ### 14.7 Modelo de dados (v2)
 
 Esqueleto. Adaptar às colunas reais de `v_fluxo` e às convenções das migrations
 existentes.
+
+> **Estado atual:** o esqueleto abaixo é o plano. O schema real está em
+> `20261128000002_integracao_tabelas` e nas migrations seguintes (14.19):
+> `eventos_pluggy` e `faturas_cartao` **não existem**; `provider_id` não existe
+> e a chave de deduplicação é um hash (14.17); `sentido` usa `tipo_lancamento`;
+> `vinculo_tipo` ganhou `'interna'` (14.22); entraram `candidatos`,
+> `bloquear_auto`, `vinculo_anterior`, `vinculo_automatico`, `removida_em`,
+> `fatura_prevista` e `tipo_pagamento`; `transferencia_propria` tem três
+> estados (14.21); `conexoes_pluggy` e `contas_pluggy` têm a coluna `banco`.
 
 ```sql
 create type estado_banco as enum
@@ -1092,11 +1542,15 @@ transação por 1 a 3 dias, a Pluggy a apaga e a recria **com id novo**
 | `v_banco_provisorio` | Linhas `para_revisar` elegíveis pela tabela de 14.5, no formato de `v_fluxo` (`origem = 'banco'`, `provisorio = true`, ciclo por `ciclo_caixa(data, meio_inferido)`) |
 | `v_fluxo` (alterada) | Ganha o ramo `v_banco_provisorio` e a coluna `provisorio` (`false` nos demais). Segue sendo a única tabela-fato |
 | `v_para_revisar` | Lista da aba: sugestões, candidatos de casamento e `conta_no_saldo` (sim/não) por linha |
-| `v_resumo_banco` | Contadores do Resumo: itens para revisar; valor aguardando confirmação **fora** do saldo (Pix/entradas); valor provisório **dentro** do saldo |
+| `v_resumo_banco` | Contadores (hoje no topo da aba Revisar, não no Resumo; 14.11): itens para revisar; valor aguardando confirmação **fora** do saldo (Pix/entradas); valor provisório **dentro** do saldo |
 | `v_saude_conexoes` | Estado de cada conexão e flag `atrasada` (14.9) |
-| `v_faturas_conciliacao` | Pago × devido por fatura (14.10) |
+| `v_faturas_conciliacao` | Pago × devido por fatura (14.10) — **não implementada** (Fase F pendente) |
 
 ### 14.8 Ingestão: Edge Functions e agendamentos
+
+> **Estado atual:** só existe a `pluggy-sync` (`supabase/functions/pluggy-sync`).
+> O `pluggy-webhook` abaixo não foi construído (14.16) e fica como opção
+> futura.
 
 **`pluggy-webhook`.** `verify_jwt = false` em `supabase/config.toml`, porque a
 Pluggy não envia JWT do Supabase; o **cabeçalho secreto passa a ser a única
@@ -1132,6 +1586,19 @@ Ela existe porque o webhook tem só 3 tentativas (imediata, ~15 min, ~2 h) e nã
 há reenvio depois **[verificado]**. **Somente leituras (GET)**: nunca
 `PATCH /items`, nunca criar item.
 
+*Como está hoje (substituído por 14.20 e 14.41):* disparada pelo `pg_cron`
+(08:30 e 21:30 de Brasília) via `pg_net`; o `sync.yml` ficou só com
+`workflow_dispatch`. Não há rotina semanal nem `GET /bills`. Duas portas de
+segredo no cabeçalho `x-sync-secret`, comparadas em tempo constante:
+`SYNC_SECRET` (disparo manual) e `SYNC_SECRET_CRON` (agendamento, 32
+caracteres ou mais). Corpo opcional: `dias` (janela relida, padrão 14),
+`simular` (conta sem gravar) e `testar_push` (só envia uma notificação de
+teste; vindo do app, exige `user_id` igual ao `OWNER_USER_ID`, 14.42). Os
+itens lidos vêm do secret `PLUGGY_ITEMS`, no formato `Banco:itemId,...`; o
+rótulo `Banco` vira `conexoes_pluggy.banco`/`contas_pluggy.banco` e é comparado
+por regras SQL (ex.: a marcação da poupança em 14.43), então o nome usado
+precisa ser consistente.
+
 **Credenciais e privilégio.**
 
 - A apiKey da Pluggy vem de `POST /auth` com `CLIENT_ID`/`CLIENT_SECRET` a cada
@@ -1143,6 +1610,12 @@ há reenvio depois **[verificado]**. **Somente leituras (GET)**: nunca
   integração e chamam `casar_transacoes_bancarias()`.
 - Secrets: `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`, `WEBHOOK_SECRET`,
   `SYNC_SECRET`, `OWNER_USER_ID`, `OWNER_CPF`.
+  *(Lista do plano. O que a função lê hoje: `PLUGGY_CLIENT_ID`,
+  `PLUGGY_CLIENT_SECRET`, `PLUGGY_ITEMS`, `SYNC_SECRET`, `SYNC_SECRET_CRON`,
+  `OWNER_USER_ID`, `OWNER_CPF`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`,
+  `VAPID_SUBJECT` e `SUPABASE_DB_URL`, este injetado pelo runtime.
+  `WEBHOOK_SECRET` não existe. A função grava por `SUPABASE_DB_URL` e não usa a
+  `service_role`. Onde fica cada credencial: seção 0.)*
 
 ### 14.9 Saúde da conexão (falha silenciosa)
 
@@ -1162,7 +1635,17 @@ problema original sem perceber.
   dd/mm — reconecte no Meu Pluggy"). Renovar o consentimento é feito no Meu
   Pluggy, não no app.
 
+> **Pendente (dez/2026):** `conexoes_pluggy` e `v_saude_conexoes` existem e a
+> `pluggy-sync` as alimenta, mas **o banner não foi implementado**: nenhuma
+> tela lê `v_saude_conexoes` (14.20). Um app novo não deve supor que o aviso
+> existe.
+
 ### 14.10 Faturas: pago × devido
+
+> **Não implementado (dez/2026).** A Fase F não foi feita: não existem
+> `faturas_cartao` nem `v_faturas_conciliacao`, e a `pluggy-sync` não lê
+> `GET /bills`. O texto abaixo é o plano. O parcelamento de fatura acabou
+> tratado pelo motor sem `/bills` (14.24, 14.25).
 
 `GET /bills` (Open Finance) traz `dueDate`, `totalAmount`, `minimumPaymentAmount`,
 `allowsInstallments`, `payments[]` (`valueType` integral/mínimo/outro, valor,
@@ -1203,6 +1686,12 @@ Acréscimos ao escopo da seção 9:
    das conexões.
 6. **Lançamento rápido continua existindo** (dinheiro em espécie, o que o banco
    não vê). O motor de casamento evita duplicar o que depois aparecer no banco.
+
+> **Estado atual (dez/2026):** feitos os itens 1, 2, 4 e 6; os contadores do
+> item 3 ficam no topo da aba Revisar, não no Resumo (14.20, 14.34). **Não
+> implementados:** "Criar parcelamento" (item
+> 1), o banner de saúde (item 3, ver 14.9) e o item 5 inteiro (o app não lê
+> `regras_categoria` nem `conexoes_pluggy`).
 
 Todas as ações de revisão passam por **RPC** (`confirmar_transacao`,
 `ignorar_transacao`, `vincular_transacao`, `desfazer_transacao`); o app não
@@ -1268,7 +1757,8 @@ views, RPCs, `GRANT`s. **Portões 3 e 4.**
 **Fase E — App.** Telas e contadores de 14.11, banner de saúde.
 
 **Fase F — Faturas.** `faturas_cartao`, `v_faturas_conciliacao`, e fechar a
-modelagem do parcelamento de fatura com dados reais.
+modelagem do parcelamento de fatura com dados reais. *(Não feita; pendente. Ver
+14.10.)*
 
 **Fase G — Importação inicial.** Uma única busca de 12 meses (cota histórica);
 se falhar, **não repetir em laço**. Primeiro em modo de simulação, listando
@@ -1319,23 +1809,28 @@ Para o Claude Code não redescobrir a cada tarefa **[verificado]**:
 **Em aberto**
 
 1. **Destino do projeto-cópia** depois de validado: virar produção ou ser
-   descartado.
+   descartado. *(Resolvido: virou o oficial, 14.38; o original virou o projeto
+   de testes, 14.40.)*
 2. **Pix de saída:** contar automaticamente quando o destinatário já foi
    confirmado antes como despesa? Padrão adotado até decisão: **não**, só após
-   confirmar.
+   confirmar. *(Substituído por 14.21 item 4: Pix a terceiro identificado pelo
+   documento conta na hora.)*
 3. **Transferência própria:** padrão atual é `para_revisar` com "ignorar" a um
-   toque; automatizar o ignorar só depois de semanas de uso.
+   toque; automatizar o ignorar só depois de semanas de uso. *(Resolvido: par
+   interno automático, 14.22; sem par, ignorada sozinha depois de 3 dias,
+   14.37.)*
 4. **Ciclos anteriores à janela da API (~12 meses)** no projeto-cópia ficam sem
    `execucoes`: os recorrentes aparecem como previstos, não pagos. Decidir entre
    ajustar `data_inicio` dos recorrentes para o primeiro ciclo da janela ou
-   aceitar histórico incompleto na cópia.
+   aceitar histórico incompleto na cópia. *(Resolvido: a cópia passou a ser
+   completa, 14.18.)*
 5. **Modelagem do parcelamento de fatura** (14.10).
 6. **Fase A:** `paymentData`, faturas e `providerId` no item MeuPluggy; como
    aparecem débito automático, compra no débito e pagamento de fatura.
 7. **Resultado do reconhecimento (Fase A):** registrado em 14.17 (27/11/2026).
 
 **Correção a registros anteriores (out/2026).** A nota da remigração v2 na
-seção 11 registra "Financiamento Uno e sua entrada" como pagos por `pix`. O
+seção 11 registra o financiamento do carro e sua entrada como pagos por `pix`. O
 usuário informa que **financiamentos e empréstimos são sempre pagos por débito
 direto automático na conta**. Ação: corrigir `meio_pagamento` para `debito` nos
 cadastros de financiamento e empréstimo (`recorrentes` e `parcelamentos`),
@@ -1396,7 +1891,7 @@ sem erro. Acréscimos e correções:
   Finance". Se não vierem pelo proxy, a chave de deduplicação (14.7) e a
   classificação de 14.5 precisam de alternativa. Script:
   `integracao/reconhecimento.mjs`, com credenciais em
-  `%USERPROFILE%.financaspluggy.env` (fora do repositório e do OneDrive).
+  `%USERPROFILE%\.financas\pluggy.env` (fora do repositório e do OneDrive).
 
 **Correção de desenho: contagem dupla antes do casamento**
 
@@ -1425,20 +1920,13 @@ cadastro, e a transação espera revisão em "Para revisar". Entra como caso no
 `integracao/reconhecimento.mjs`, executado uma vez, só leitura. Registra
 apenas contagens e presença de campos (nenhum valor, nome ou documento).
 
-**Itens e conexões.** 5 itens MeuPluggy (Inter, Nubank, PicPay, Bradesco,
-Santander), todos `UPDATED`/`SUCCESS`, sincronizados em 26–27/11 com a próxima
-sincronização automática no dia seguinte: **a API recebe os dados em dia** (a
-data parada no Dashboard não reflete isso). Autorização do MeuPluggy vence em
-**06–07/10/2027**. Cada banco tem conta corrente e cartão, exceto Bradesco
-(corrente + poupança, sem cartão).
-
-| Banco | Conta corrente (12 meses) | Cartão (12 meses) | Faturas |
-|---|---|---|---|
-| Inter | 4 (só dez/2025) | 7 (só dez/2025) | 0 |
-| Nubank | 178 | 616 (parcelas futuras até 09/2027) | 14 |
-| PicPay | 151 | 294 | 13 |
-| Bradesco | 18 (desde 30/07/2026) + poupança 0 | — | — |
-| Santander | 237 | 143 | 13 |
+**Itens e conexões.** 5 itens MeuPluggy (o limite do uso pessoal), todos
+`UPDATED`/`SUCCESS`, sincronizados na véspera, com a próxima sincronização
+automática no dia seguinte: **a API recebe os dados em dia** (a data parada no
+Dashboard não reflete isso). A autorização do MeuPluggy tem vencimento próprio
+(`consentExpiresAt`, 1 ano; 14.16). Contas e cartões por banco, contagens e a
+lista de bancos são deste usuário e ficaram fora deste documento (os bancos
+conectados mudaram depois: 14.36).
 
 **Respostas às perguntas de 14.13**
 
@@ -1456,30 +1944,29 @@ data parada no Dashboard não reflete isso). Autorização do MeuPluggy vence em
    `RESGATE_APLIC_FINANCEIRA`, `RENDIMENTO_APLIC_FINANCEIRA`, `BOLETO`,
    `OUTROS`; cartão — `PAGAMENTO` (compra), `PAGAMENTO_FATURA`,
    `OPERACOES_CREDITO_CONTRATADAS_CARTAO`, `TARIFA`, `ESTORNO`, `OUTROS`.
-   **`OUTROS` é frequente** (PicPay: 92 de 151 na conta, 126 de 294 no cartão),
-   então a classificação de 14.5 não pode contar só com `operationType`.
+   **`OUTROS` é frequente** (em um dos bancos, mais da metade das transações da
+   conta e cerca de 40% das do cartão), então a classificação de 14.5 não pode contar só com `operationType`.
 3. **`paymentData` vem em 100% das transações de conta corrente**, com
    documento do recebedor em 66–94% e do pagador em 72–99%: a detecção de
    transferência própria (14.6) é viável. No cartão, praticamente ausente.
-4. **Faturas (`/bills`) vêm** para Nubank, PicPay e Santander, com `dueDate` e
+4. **Faturas (`/bills`) vêm** para os cartões testados, com `dueDate` e
    mínimo em 100%, `payments` em 92–100% e `financeCharges` em 57–100%: a
    conciliação pago × devido (14.10) é viável.
 5. **Parcelas:** `installmentNumber`/`totalInstallments` em 20–35% das
    transações de cartão; `paymentType` (`SINGLE`/`INSTALLMENT`) em 42–100%;
    `billForecastDate` em ~100%; `billId` em 84–100%. **O Nubank posta todas as
-   parcelas futuras de uma vez** (datas até 09/2027); Santander e PicPay não
-   passam do mês corrente.
-6. **Juros reais de cheque especial aparecem como `ENCARGOS_JUROS_CHEQUE_ESPECIAL`**
-   (42 lançamentos no Santander, 1 no Bradesco): o realizado chega sozinho, e
+   parcelas futuras de uma vez**; os outros cartões testados não passam do mês
+   corrente.
+6. **Juros reais de cheque especial aparecem como `ENCARGOS_JUROS_CHEQUE_ESPECIAL`**:
+   o realizado chega sozinho, e
    dá para comparar a taxa efetiva com `config.taxa_cheque_especial`.
 
 **Pontos verificados com o usuário (27/11/2026)**
 
-- **Inter** quase sem movimento: conta mantida de propósito (uso previsto nos
-  próximos meses). A conexão fica; ocupa 1 das 5 do plano gratuito.
-- Conta corrente do **Nubank e do Santander** com última transação em 13/11:
-  **correto**, não houve movimento depois. Sem atraso do banco.
-- `OPERACOES_CREDITO_CONTRATADAS_CARTAO` no Nubank (135): segundo o usuário,
+- Conta quase sem movimento ou com a última transação semanas atrás pode ser
+  só falta de uso, não atraso do banco: conferir com o dono antes de supor
+  falha (cada conexão ocupa 1 das 5 do plano gratuito).
+- `OPERACOES_CREDITO_CONTRATADAS_CARTAO` no Nubank: segundo o usuário,
   são **Pix pagos com o cartão de crédito** ("Pix no crédito"). Tratamento:
   despesa no **crédito** (entra provisória como compra, no ciclo da fatura),
   normalmente parcelada e com juros embutidos. Não passa pela conta corrente.
@@ -1490,18 +1977,22 @@ data parada no Dashboard não reflete isso). Autorização do MeuPluggy vence em
 **Decisão [decidido]:** o "Saldo de hoje" (seção 7) é a **soma de todas as
 contas** (corrente e poupança), sem os cartões: o que se deve no cartão já
 entra pelas faturas futuras. Com a integração, ele pode vir de `GET /accounts`
-(saldo das contas `BANK`).
+(saldo das contas `BANK`). *(Substituído por 14.43: a poupança saiu do "Saldo
+de hoje"; ele soma só as contas correntes.)*
 
 ### 14.18 Fase B — ambiente (andamento, 27/11/2026)
 
-- **Projeto-cópia:** `Finances-DB-v2` (ref `ztuiaulmfqkhygxfnfkx`), região
-  `sa-east-1`. Um primeiro, criado por engano em `us-east-1`, foi apagado vazio
-  e recriado: a região não muda depois de criada.
+- **Projeto-cópia:** o projeto v2 (hoje o **projeto oficial**, ref
+  `<ref-do-projeto>`), região `sa-east-1`. Um primeiro, criado por engano em
+  `us-east-1`, foi apagado vazio e recriado: a região não muda depois de criada.
 - **Pasta de trabalho separada:** o repositório segue ligado (`supabase link`)
-  ao `Finances-DB` de produção; o v2 é operado por `supabase --workdir
+  ao projeto original, então de produção; o v2 é operado por `supabase --workdir
   %USERPROFILE%\.financas\v2 ...`, com cópia de `config.toml`, `migrations/` e
   `tests/`. Assim nenhum `db push` rotineiro cai no projeto errado. **Antes de
   cada push no v2, recopiar as migrations do repositório.**
+  *Estado atual (14.40):* a raiz do repositório está ligada ao **projeto de
+  testes**; `%USERPROFILE%\.financas\v2` opera o **projeto oficial**. A regra de
+  recopiar as migrations antes de cada push no oficial continua.
 - **Migrations:** as 17 aplicadas em ordem, sem erro. Estrutura (tabelas, views,
   funções) idêntica à produção; v2 vazio.
 - **Testes no cloud:** 56/56 no v2. Para rodar no cloud, os testes passaram a
@@ -1519,11 +2010,15 @@ entra pelas faturas futuras. Com a integração, ele pode vir de `GET /accounts`
   **Proposta:** migration de endurecimento nos dois projetos (tirar de `anon`
   tudo exceto leitura; tirar `TRUNCATE` de todos; views só leitura), com
   backup antes na produção.
-- **Chaves:** o v2 usa as chaves novas (`sb_publishable_…`/`sb_secret_…`). A
-  `service_role` legacy do v2 foi exibida por engano numa sessão local do
-  Claude Code: **desativar as chaves legacy do v2** no painel.
+- **Chaves:** o v2 usa as chaves novas (`sb_publishable_…`/`sb_secret_…`), e
+  as chaves legacy (`anon`/`service_role`) do v2 foram desativadas no painel
+  (estado confirmado em 14.20). Regra para projetos novos: usar só as chaves
+  novas e desativar as legacy.
 - **Keepalive:** `keepalive.yml` ganhou o ping do v2, ativo quando os secrets
   `SUPABASE_URL_V2` e `SUPABASE_PUBLISHABLE_KEY_V2` existirem no GitHub.
+  *(Nomes com histórico: hoje `_V2` = projeto oficial e `SUPABASE_URL`/
+  `SUPABASE_ANON_KEY` = projeto de testes, 14.40. Num repositório novo, usar
+  nomes neutros; ver seção 0.)*
 - **Front-end v2:** publicado em `/financas-app/v2/` pelo mesmo `deploy.yml`
   (build com `VITE_AMBIENTE=v2`), com faixa "v2 · teste" em todas as telas. O
   service worker de produção ignora navegações de `/v2/`.
@@ -1534,8 +2029,8 @@ entra pelas faturas futuras. Com a integração, ele pode vir de `GET /accounts`
   contagens iguais nas 11 tabelas e impressão digital (md5) idêntica de
   `v_fluxo` e `v_saldo_acumulado` nos dois projetos.
 - **Plano de importação [decidido]: 12 meses da Pluggy sobre a cópia completa,
-  em caráter de teste.** Backup do v2 antes de qualquer dado da Pluggy em
-  `financas-backups/2026-11-28_v2_antes_da_pluggy/`. Quando a tela "Para
+  em caráter de teste.** Backup completo do v2 antes de qualquer dado da
+  Pluggy. Quando a tela "Para
   revisar" estiver funcional, **o Claude avisa e aguarda**; o usuário avalia se
   dá para revisar o volume. Se não der: restaurar esse backup e importar só a
   partir de uma **data de virada** (o histórico fica como foi lançado à mão).
@@ -1543,8 +2038,8 @@ entra pelas faturas futuras. Com a integração, ele pode vir de `GET /accounts`
 
 **Atualização (28/11/2026)**
 
-- **Endurecimento aplicado nos três ambientes** (local, v2, produção; backup da
-  produção antes, em `financas-backups/2026-11-28_antes_endurecimento/`):
+- **Endurecimento aplicado nos três ambientes** (local, v2, produção; backup
+  completo da produção antes):
   migration `20261128000000_endurecer_privilegios`. `anon` só lê as tabelas
   (zero linhas pelo RLS) e não lê views; `authenticated` lê e escreve nas
   tabelas e só lê as views; ninguém da API tem `TRUNCATE`. Teste novo
@@ -1606,6 +2101,9 @@ sem a integração (ver o aviso no fim desta seção).
 > vazias, sem efeito nos números, mas contra a decisão de manter a produção sem
 > a integração até a validação). Antes de qualquer push na produção, decidir:
 > aplicar junto ou empurrar só a migration necessária.
+>
+> *(Superado: as migrations foram aplicadas na produção antiga em 14.23, e a
+> produção antiga foi encerrada e virou o projeto de testes, 14.38 e 14.40.)*
 
 ### 14.20 Fases D, E e G — ingestão, tela Revisar e importação (v2, 28/11/2026)
 
@@ -1622,17 +2120,21 @@ sem a integração (ver o aviso no fim desta seção).
 - **Secrets do v2:** `PLUGGY_CLIENT_ID`, `PLUGGY_CLIENT_SECRET`, `PLUGGY_ITEMS`,
   `SYNC_SECRET`, `OWNER_USER_ID` (lidos de `%USERPROFILE%\.financas\pluggy.env`
   sem exibição). `SYNC_SECRET_V2` também está nesse arquivo, para o GitHub.
+  *(Depois vieram `OWNER_CPF` (14.22), as chaves VAPID (14.39) e
+  `SYNC_SECRET_CRON` (14.41); lista atual em 14.8.)*
 - **Agendamento:** `.github/workflows/sync.yml`, diário às 08:30 (Brasília),
   janela de 14 dias; pula enquanto `SYNC_SECRET_V2` não existir no GitHub.
-- **Importação dos 12 meses (Portão G):** simulação primeiro (1.639 transações,
-  nada gravado), depois a real, sobre a cópia completa e com o backup
-  `2026-11-28_v2_antes_da_pluggy`. Resultado do motor: 306 casadas sozinhas
-  (130 lançamentos manuais, 102 parcelas, 65 pagamentos de fatura, 9
-  recorrentes); 1.333 para revisar (687 provisórias = −R$ 38.947; 519 fora do
-  saldo; 127 com sugestão). Quase nenhuma provisória tem lançamento manual de
-  mesmo valor nem a 7 dias: são, na maioria, compras que não tinham sido
-  lançadas. **Ponto de atenção:** o recorrente "Combustível Mensal" (R$ 350,
-  crédito, valor fixo) é um orçamento; com o banco, cada abastecimento conta
+  *(Substituído por 14.29 e depois por 14.41: hoje o `pg_cron` agenda e o
+  `sync.yml` é só disparo manual.)*
+- **Importação dos 12 meses (Portão G):** simulação primeiro (nada gravado),
+  depois a real, sobre a cópia completa e com backup completo antes. Resultado
+  do motor: cerca de um quinto das transações casou sozinho (lançamentos
+  manuais, parcelas, pagamentos de fatura e recorrentes) e o resto ficou para
+  revisar, metade dele já contando no saldo como provisório. Quase nenhuma
+  provisória tem lançamento manual de mesmo valor nem a 7 dias: são, na
+  maioria, compras que não tinham sido lançadas. **Ponto de atenção:** um
+  recorrente de combustível (crédito, valor fixo) é um orçamento; com o banco,
+  cada abastecimento conta
   como provisório **e** o orçamento segue previsto — dupla contagem a decidir
   com o usuário (ex.: tornar estimado e vincular os abastecimentos a ele, ou
   encerrar o recorrente).
@@ -1647,12 +2149,13 @@ sem a integração (ver o aviso no fim desta seção).
 - **Pendente:** "Criar parcelamento" a partir de uma compra parcelada sem
   cadastro (14.6), banner de saúde da conexão no Resumo (14.9) e Fase F
   (faturas). Avaliação do volume de revisão pelo usuário (decisão de 14.18).
+  *(Em dez/2026 os três primeiros continuam pendentes; ver 14.9, 14.10 e
+  14.11.)*
 
 ### 14.21 Ajustes depois da primeira revisão real (28/11/2026) [decidido]
 
 Migration `20261128000006_revisao_ajustes`, ingestão e tela Revisar atualizadas;
-aplicado no local e no v2 (backup antes em
-`financas-backups/2026-11-28_v2_antes_ajustes_revisao/`). 117/117 testes.
+aplicado no local e no v2 (backup completo antes). 117/117 testes.
 
 1. **Parceladas do banco não contam no saldo.** Os parcelamentos cadastrados à
    mão são a fonte (valores do banco variam com juros e cada banco posta de um
@@ -1666,69 +2169,73 @@ aplicado no local e no v2 (backup antes em
    previsível; o controle manual é preferível.
 2. **Nome no banco aprendido** (`recorrentes.nome_banco`): o primeiro vínculo
    manual a um recorrente memoriza a descrição normalizada do banco; depois o
-   motor casa sozinho por ela, aceitando valor até 20% diferente. Caso real:
-   Apple cadastrada 19,99, cobrada 19,90 como "APPLE.COM/BILL" (semelhança 0,18).
+   motor casa sozinho por ela, aceitando valor até 20% diferente. Exemplo: uma
+   assinatura cadastrada com um valor e cobrada alguns centavos abaixo, com uma
+   descrição no banco bem diferente da cadastrada (semelhança de texto baixa).
 3. **Estimado = envelope da categoria** (`v_recorrentes_ciclo`): ciclo atual e
    futuros contam `max(previsto − gasto real da categoria no ciclo, 0)` (gasto =
    avulsos, parcelas e provisórias do banco com categoria); ciclo passado sem
    execução zera (status cancelado). Estimados não casam com transações
-   individuais. "Combustível Mensal" passou a estimado no v2 (categoria
-   Transporte: Uber e afins também consomem o envelope).
+   individuais. O recorrente de combustível passou a estimado no v2 (a
+   categoria inteira, com transporte por aplicativo, consome o envelope).
 4. **Pix/transferência com terceiro identificado conta na hora**
    (`conta_antes_de_revisar()`); `transferencia_propria` tem 3 estados (true =
    para si, nunca conta; false = terceiro; null = desconhecido, fora do saldo).
    **Depende de `OWNER_CPF`** (ainda não cadastrado): sem ele, tudo é
    desconhecido e os Pix seguem fora do saldo.
-5. **Avulsos copiados apagados no v2:** 119 (R$ 11.388,22) dentro da janela da
-   Pluggy (desde 28/11/2025), que não casaram com nada. Ficaram: 194 anteriores à
-   janela, 1 de dinheiro/folha, 138 casados.
+5. **Avulsos copiados apagados no v2:** os lançamentos manuais dentro da
+   janela da Pluggy que não casaram com nada (o banco passou a ser a fonte).
+   Ficaram os anteriores à janela, os de dinheiro/folha e os casados.
 
-Depois da ressincronização: 102 parceladas conferem, 219 sem cadastro; para
-revisar, 513 contam no saldo, 565 fora (Pix sem CPF), 15 com sugestão; casadas:
-138 lançamentos, 22 recorrentes, 65 pagamentos de fatura.
+Depois da ressincronização, sem `OWNER_CPF`, a maior parte dos Pix ficou fora do
+saldo (desconhecidos), como previsto no item 4.
 
 ### 14.22 Transferências do próprio CPF e juros (28/11/2026) [decidido]
 
 Migration `20261128000007_transferencias_proprias`; `OWNER_CPF` cadastrado no
-v2 (validado: 11 dígitos, verificadores corretos, nunca exibido). Backup antes
-em `financas-backups/2026-11-28_v2_antes_transferencias/`. 123/123 testes.
+v2 (validado: 11 dígitos, verificadores corretos, nunca exibido). Backup
+completo antes. 123/123 testes.
 
-- **Conta não conectada (Banco do Brasil).** O usuário recebe depósitos no BB,
-  que não está no Pluggy (limite de 5 conexões), e repassa para as contas
-  conectadas. Tratar todo Pix do próprio CPF como "interno" esconderia essa
-  entrada. Verificado nos dados antes de decidir: 50 saídas e 50 entradas do
-  próprio CPF formam pares exatos (mesma soma, ao centavo); 23 entradas
-  (R$ 12.683) não têm par.
+- **Conta não conectada.** Na época, o usuário recebia depósitos numa conta
+  fora do Pluggy (limite de 5 conexões) e repassava para as contas conectadas.
+  Tratar todo Pix do próprio CPF como "interno" esconderia essa entrada.
+  Verificado nos dados antes de decidir: a maioria das saídas e entradas do
+  próprio CPF formava pares exatos (mesma soma, ao centavo), e algumas entradas
+  não tinham par. *(Depois essa conta passou a ser conectada, 14.36, e a
+  entrada do próprio CPF sem par deixou de contar, 14.37.)*
 - **Regra (pareamento):** saída + entrada do próprio CPF, mesmo valor, ±1 dia,
   em contas conectadas diferentes → `vinculo_tipo = 'interna'` nas duas pontas,
   automático (provado pelos dois lados), não conta. Entrada do próprio CPF sem
   par → conta como entrada (veio de conta não conectada). Saída para o próprio
   CPF sem par → fica para revisar, fora do saldo (pode ser guardar dinheiro ou
-  pagar algo pelo BB); botão "Ignorar transferências para mim sem par"
+  pagar algo pela conta não conectada); botão "Ignorar transferências para mim sem par"
   (`ignorar_transferencias_proprias()`), cada uma com Desfazer. Desfazer uma
   interna desfaz o par. Funciona para qualquer conta não conectada, sem gravar
   o banco do outro lado.
 - **Juros do cheque especial** (`ENCARGOS_JUROS_CHEQUE_ESPECIAL`) contam como
   despesa na hora.
-- **Volume depois (v2):** para revisar 1.013 (816 já contam no saldo — revisar
-  só dá categoria; 182 fora do saldo; 15 com sugestão); 80 internas (40 pares);
-  6 saídas próprias sem par; parceladas: 102 conferem, 219 sem cadastro.
+- **Volume depois (v2):** cerca de 80% do que ficou para revisar já contava no
+  saldo (revisar só dá a categoria).
+- **Decisões configuráveis num app novo:** se a entrada do próprio CPF sem par
+  é dinheiro novo e em quantos dias a transferência própria sem par é ignorada
+  dependem das contas que cada pessoa vai conectar (seção 4, "Parâmetros desta
+  pessoa").
 
 ### 14.23 Descontos em folha e salário pelo líquido (28/11/2026) [decidido]
 
 Migration `20261128000008_descontos_e_salario_liquido`; teste
-`07_salario_liquido.sql` (131/131 no local e no v2). Backup do v2 antes em
-`financas-backups/2026-11-28_v2_antes_salario_liquido/`.
+`07_salario_liquido.sql` (131/131 no local e no v2). Backup completo do v2
+antes.
 
 - **Bug antigo (desde a v1):** `descontos_folha` (INSS %, seguro, …) era só
   cadastro — nenhuma view o aplicava. A previsão contava o salário **bruto**
-  inteiro (~R$ 347/mês otimista com INSS 9,042% e seguro). Agora cada desconto
+  inteiro (otimista em todo mês pelo valor dos descontos). Agora cada desconto
   é uma linha de despesa (`v_descontos_ciclo`, origem `desconto`, meio folha)
   em todo ciclo com salário de folha, com o status do salário. Campo opcional
   `descontos_folha.categoria_id` (sem ele, conta no saldo mas fica fora do
-  ranking por categoria). "Plano dentário" R$ 14,87 cadastrado no v2.
+  ranking por categoria). Um desconto real do usuário foi cadastrado no v2.
 - **Salário casa pelo líquido:** líquido esperado = bruto − descontos −
-  recorrentes de folha (ex. almoço R$ 21). Depósito até 10% do esperado (tipo
+  recorrentes de folha (ex.: vale descontado em folha). Depósito até 10% do esperado (tipo
   `FOLHA_PAGAMENTO`, ou nome no banco aprendido) casa sozinho; até 40% vira
   sugestão. O ciclo é o de `data + 5 dias` (o salário cai dias antes do dia de
   recebimento do app). Ao casar, `bruto_do_liquido()` grava como bruto
@@ -1736,17 +2243,22 @@ Migration `20261128000008_descontos_e_salario_liquido`; teste
   centavo** — hora extra e reajuste ajustam o bruto; cada desconto segue
   visível. Aproximação: o INSS real é progressivo; o percentual cadastrado é
   aplicado sobre o bruto ajustado.
-- **Resultado no v2:** 4 salários casados sozinhos (ago–nov/2026); o de
-  30/07 (R$ 2.859, provável mês incompleto) virou sugestão.
+- **Parâmetros desta pessoa:** o `data + 5 dias` (o empregador deste usuário
+  paga alguns dias antes do dia de recebimento do app) e as tolerâncias de 10%
+  e 40% foram ajustados ao caso dele e estão fixos no motor. O modelo de folha
+  supõe um assalariado com descontos em percentual ou valor fixo, sem tabela
+  progressiva; para quem não tem folha (aposentado, autônomo), `descontos_folha`
+  simplesmente fica vazio. O `nome_banco` do salário é aprendido na primeira
+  confirmação (14.21).
+- **Resultado no v2:** os salários dos últimos meses casaram sozinhos; o
+  primeiro da janela (provável mês incompleto) virou sugestão.
 - **Produção (aplicado em 28/11/2026, com ok explícito do usuário):** backup
-  antes em `financas-backups/2026-11-28_producao_antes_integracao_e_descontos/`;
-  migrations `20261128000002..08` aplicadas (tabelas da integração vazias; aba
-  Revisar segue só no build v2) e "Plano dentário" R$ 14,87 cadastrado. Efeito
-  conferido: a partir de ago/2027 a previsão cai exatamente R$ 362,14/mês (INSS
-  340,49 + seguro 6,78 + dentário 14,87); nos meses anteriores cai mais, porque
-  o saldo passa a ficar negativo e o cheque especial cobra juros (dez/2026 a
-  jun/2027). Privilégios conferidos depois (anon sem escrita nem leitura de
-  views; ninguém com TRUNCATE).
+  completo antes; migrations `20261128000002..08` aplicadas (tabelas da
+  integração vazias; aba Revisar segue só no build v2) e o mesmo desconto
+  cadastrado. Efeito conferido: nos meses sem cheque especial, a previsão cai
+  exatamente a soma dos descontos; nos meses em que o saldo passa a ficar
+  negativo, cai mais, por causa dos juros. Privilégios conferidos depois (anon
+  sem escrita nem leitura de views; ninguém com TRUNCATE).
 
 ### 14.24 Aprendizado com a revisão: séries, faturas parceladas e encargos (28/11/2026) [decidido]
 
@@ -1770,9 +2282,12 @@ Migration `20261128000009`, teste `08_aprendizado_parcelas.sql`. Aplicada no v2.
   encargos sem outro candidato são confirmados como despesa na categoria "Juros
   e tarifas", criada se não existir. Pix e transferências nunca entram nessa
   regra, e Desfazer funciona normalmente.
-- **Dados do v2:** os parcelamentos de fatura com série no banco (PicPay #04 a
-  #09, Nubank #03, #04 e #06) passaram de `pix` para `credito`, com a data de
-  início vinda do banco. Resultado: a fila caiu de 1.158 para 815. Um parcelamento de fatura do Nubank
+- **Padrões por banco:** o "Parcelamento de Fatura" sem "n/m" e os pares que se
+  anulam são comportamentos do Nubank; sem esse banco, as regras ficam paradas.
+  Com cartões de outros bancos, conferir como chegam (seção 4, "Parâmetros
+  desta pessoa").
+- **Dados do v2:** os parcelamentos de fatura com série no banco passaram de
+  `pix` para `credito`, com a data de início vinda do banco. Resultado: a fila caiu de 1.158 para 815. Um parcelamento de fatura do Nubank
   com o número de parcelas errado foi corrigido em 14.25.
 
 ### 14.25 Crédito do saldo financiado de fatura parcelada (28/11/2026) [decidido]
@@ -1790,6 +2305,10 @@ PARCELAMENTO" continua como liquidação, porque é dinheiro que de fato saiu.
 O passo 0c do motor confirma esse crédito como receita. A categoria é a última
 que o usuário escolheu para esse tipo de crédito; se não houver nenhuma, o
 motor cria "Fatura parcelada (credito)".
+
+Os textos reconhecidos (PicPay, Nubank e, desde 14.33, Santander) são os dos
+bancos deste usuário. Outro banco usa outro texto, e a fatura parcelada
+contaria duas vezes: revisar com os extratos de cada pessoa.
 
 No v2, um parcelamento de fatura do Nubank foi corrigido (número de parcelas e
 data de início), no crédito, conforme o banco. A fila ficou em 810.
@@ -1841,13 +2360,20 @@ gasto entrava duas vezes. Opção escolhida, par neutro:
 As 4 confirmações manuais desse tipo foram convertidas. No v2: 38 pares e 9 Pix
 com cartão; a fila ficou em 715.
 
+Os textos são exatos da carteira PicPay. Para Pix no crédito por outra carteira,
+os padrões precisam ser levantados de novo.
+
 ### 14.29 Sincronização duas vezes por dia (28/11/2026) [decidido]
+
+*(Os horários continuam; o disparo saiu do `sync.yml` para o `pg_cron` em
+14.41.)*
 
 O `sync.yml` roda às 08:30 e às 21:30 (Brasília). O Meu Pluggy atualiza cada
 banco sozinho a cada 24 h, em horários próprios, e o app não consegue forçar
 isso: o item que o app recebe pelo conector MeuPluggy não aceita atualização
-manual. Em 28/11, Nubank e Inter atualizaram de madrugada, e PicPay, Bradesco e
-Santander à tarde. A leitura da noite pega no mesmo dia o que atualizou à
+manual. Em 28/11, alguns bancos deste usuário atualizaram de madrugada e outros
+à tarde. Os horários foram escolhidos por isso: num app novo, conferir os
+horários dos bancos da pessoa. A leitura da noite pega no mesmo dia o que atualizou à
 tarde. Tudo segue gratuito: leitura pela API (limite de 360 por minuto),
 Actions em repositório público e invocações da Edge Function, muito abaixo
 da cota.
@@ -1857,8 +2383,8 @@ da cota.
 Migration `20261128000014`, teste `12_parcelas_divididas_pix_lancado.sql`. Aplicada no v2.
 
 - **Pedido dividido:** algumas lojas, como o Mercado Livre, lançam um pedido
-  como várias séries de parcelas no mesmo cartão (ex.: 14,00 + 6,05 em 12x), e o
-  usuário cadastra o pedido inteiro (20,00 em 12x). O passo 2e soma o grupo:
+  como várias séries de parcelas no mesmo cartão (ex.: 10,00 + 5,00 em 12x), e o
+  usuário cadastra o pedido inteiro (15,00 em 12x). O passo 2e soma o grupo:
   mesma conta, descrição, número, total e compra (±5 dias), com 2 ou mais
   linhas. Se a soma bater com a parcela de um único parcelamento (até 2%), o
   grupo casa com ele. A série aprendida (2a) não se bloqueia mais por causa de
@@ -1934,7 +2460,10 @@ não foram aplicadas lá e rodam *depois* das travas (ordem diferente do v2).
 tira de anon as funções novas. Simulado localmente na ordem da produção (sem
 ela os testes falham; com ela, 199 passam) e conferido com `db push --dry-run
 --include-all` na produção. Rollout: backup completo, `db push --include-all`,
-testes.
+testes. *(Superado por 14.38: a produção antiga foi encerrada antes desse
+rollout e virou o projeto de testes, que recebe todas as migrations por
+`db reset`, 14.40. A `20261201000003` continua valendo para qualquer banco
+montado do zero.)*
 
 ### 14.33 Pagamento de fatura e transferências que contavam em dobro (01/12/2026) [decidido]
 
@@ -1947,12 +2476,26 @@ e `16_transferencia_propria_um_lado.sql`. Aplicadas no v2.
   fatura contava como despesa provisória, somada às compras do cartão. Agora
   `eh_pagamento_de_fatura` aceita `PAGAMENTO` com descrição de pagamento (no
   Nubank o mesmo tipo cobre estorno e encerramento de dívida, que ficam de
-  fora). Vale também para fatura paga por Pix (mesmo valor, ±3 dias).
+  fora). Vale também para fatura paga por Pix (mesmo valor, ±3 dias). Os
+  padrões de descrição são os dos bancos deste usuário; um cartão de outro
+  banco pode descrever o pagamento de outro jeito, e a saída da conta contaria
+  duas vezes. Conferir com `integracao/reconhecimento.mjs` e os extratos da
+  pessoa.
 - **"PARC SALDO DE FATURA"** (Santander) entra como crédito do saldo financiado (14.25).
 - **Transferência com CPF só de um lado:** alguns bancos não mandam o documento
   do destino no Pix enviado. O par interno agora se forma com um lado do
   próprio CPF se as descrições têm duas ou mais palavras do nome em comum
   (`palavras_em_comum`).
+  - **Lacuna conhecida (dez/2026):** a regra exige o **par** (as duas pontas
+    em contas conectadas) e que pelo menos um dos lados traga o CPF; palavras
+    genéricas como "des" e "rem" são descartadas na comparação. Um Pix de saída sem
+    documento do destino e sem par, do tipo `PIX ENVIADO - DES <nome do
+    titular>` (padrão do Bradesco), não é reconhecido como próprio pelo nome do
+    titular e fica para revisar, mesmo com o nome do dono na descrição. O app
+    não conhece o nome do titular (só `OWNER_CPF`). Se for corrigido, o nome
+    entra como parâmetro por pessoa (ex.: um secret como o `OWNER_CPF`,
+    comparado na ingestão, gravando só o booleano) e a regra é registrada
+    aqui.
 - **Vínculos antigos corrigidos:** saídas do próprio CPF que uma versão antiga
   do motor ligou como "pagamento de fatura" (eram a transferência para a
   carteira que depois pagou a fatura) voltaram para revisão e viraram par
@@ -1965,7 +2508,7 @@ Migration `20261201000004` (`v_revisadas` ganha `tipo_conta` no fim). Aplicada n
 - No topo do Revisar, **"Por mês | Por banco"**. Por mês é a tela de antes
   (ciclo, setas e seletor de mês).
 - **Por banco:** um seletor de conta, separando conta e cartão ("Nubank ·
-  cartão (171)"), com todos os meses, mais recentes primeiro e um título por
+  cartão (N)"), com todos os meses, mais recentes primeiro e um título por
   mês, para conferir lado a lado com o app do banco. Filtros, Revisadas e
   Parceladas (só no cartão) valem dentro da conta escolhida. O vínculo manual
   continua buscando lançamentos do mês da própria transação.
@@ -2004,9 +2547,14 @@ Migration `20261204000002`, teste `17_iof_e_depositos.sql`. Aplicada no v2.
   que case, o motor confirma como receita na última categoria que o usuário
   usou para depósito (ou "Depositos em dinheiro"). Com um lançamento igual, liga
   a ele; com um parecido, fica como sugestão.
-- Resultado no v2: 29 depósitos (R$ 4.800) e 49 IOF/tarifas confirmados.
-- **Inter** saiu do painel de conexões (`conexoes_pluggy`) depois da troca pelo
-  BB. Contas e transações do Inter continuam no banco.
+- Resultado no v2: depósitos e IOF/tarifas antigos confirmados sozinhos.
+- **Troca de conexão:** um banco saiu do Meu Pluggy e o BB entrou no lugar
+  (limite de 5). O que saiu foi removido do painel de conexões
+  (`conexoes_pluggy`); suas contas e transações continuam no banco.
+- **Parâmetros desta pessoa:** "depósito em dinheiro é sempre receita" é
+  decisão pessoal, fixa no motor. A lista de prefixos de juros e tarifas é
+  razoavelmente genérica, mas o caso "COBRANCA I.O.F." é do BB; revisar com os
+  extratos de cada pessoa.
 
 ### 14.37 Transferências do próprio CPF sem par não contam (04/12/2026) [decidido]
 
@@ -2019,23 +2567,40 @@ Migration `20261204000003`, teste `18_transferencias_proprias_nao_contam.sql`.
 - Motor, passo 0x: transferência do próprio CPF sem par há mais de 3 dias (o
   outro lado pode chegar na sincronização seguinte) é ignorada sozinha, nos dois
   sentidos. Desfazer devolve para revisão e bloqueia o automático dela.
+- Os 3 dias e a decisão de que dinheiro do próprio CPF vindo de conta não
+  conectada não é receita são escolhas deste usuário (seção 4, "Parâmetros
+  desta pessoa").
 
 ### 14.38 v2 oficial e app instalável (04/12/2026) [decidido]
 
 - **O v2 virou o app oficial.** O endereço principal (`/financas-app/`) usa o
   projeto Supabase da integração (antigo v2), com a aba Revisar e sem a faixa
   de teste. `/financas-app/v2/` continua publicado por um tempo, com o mesmo
-  app e um aviso para instalar pelo endereço principal.
-- **Produção antiga encerrada:** backup final completo
-  (`financas-backups/2026-12-04_producao_BACKUP_FINAL_encerramento`: schema,
-  dados e papéis). O projeto não foi apagado; sai do keepalive e pode pausar.
-  As migrations pendentes da produção (14.32/14.33) deixam de valer.
+  app e um aviso para instalar pelo endereço principal. *(Legado deste app:
+  o endereço `/v2/`, o `VITE_ENDERECO_ANTIGO` do `deploy.yml` e o sufixo `_V2`
+  dos secrets do GitHub só existem por causa dessa transição. Um app novo não
+  precisa deles.)*
+- **Produção antiga encerrada:** backup final completo (schema, dados e
+  papéis). O projeto não foi apagado; sai do keepalive e pode pausar.
+  *(Depois virou o projeto de testes e voltou ao keepalive, 14.40.)* As
+  migrations pendentes da produção (14.32/14.33) deixam de valer.
+- **Como é feito o backup (procedimento usado em todas as seções):** com a CLI
+  do Supabase ligada ao projeto, `supabase db dump` três vezes (schema, dados
+  com `--data-only` e papéis com `--role-only`), numa pasta local fora do
+  repositório (e fora do git). Os dumps de dados trazem o hash da senha e o
+  segredo do MFA: guardar com o mesmo cuidado de uma credencial.
 - **PWA:** ícone próprio (`public/icone.svg`, gerado em PNG 64/192/512,
   maskable 512 e apple-touch-icon 180 por `pwa-assets.config.ts`); manifesto
   com `id`, `scope`, `lang`, orientação retrato e atalhos (Lançar, Revisar,
   Resumo); metatags do iPhone; margens de área segura (entalhe e barra de
   gestos). Config ganhou "Instalar o app": botão no Android (evento
   `beforeinstallprompt`) e passo a passo do Safari no iPhone.
+- **Identidade do app é por repositório:** o nome "Finanças" (manifest,
+  `index.html`, login, título da notificação na `pluggy-sync`), os ícones
+  (`app/public`, `pwa-assets.config.ts`) e o caminho `/financas-app/`
+  (`BASE_PATH` em `app/vite.config.ts`, `id`/`scope` do manifesto e o
+  service worker, mais o `deploy.yml`) dependem do nome deste repositório. Um
+  repositório novo troca todos.
 
 ### 14.39 Notificação após a sincronização e número no ícone (05/12/2026) [decidido]
 
@@ -2053,6 +2618,9 @@ Migration `20261205000001` (`inscricoes_push`), teste `19_notificacoes_push.sql`
 - **Chaves VAPID:** a pública fica no app (`src/lib/notificacoes.ts`); a privada
   só em `%USERPROFILE%\.financas\pluggy.env` e nos secrets da função
   (`VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` = endereço do app).
+  O par é deste app: a pública no código e a do secret precisam ser iguais.
+  Cada app novo gera o seu par (`npx web-push generate-vapid-keys`) e o seu
+  `VAPID_SUBJECT`; nunca reaproveitar chaves entre pessoas.
 - **Teste do envio:** `pluggy-sync` com `{"testar_push": true}` (mesmo segredo
   da sincronização) só envia uma notificação de teste, sem ler a Pluggy.
 - **Número no ícone:** o Revisar atualiza o número de pendências, e a
@@ -2069,8 +2637,7 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
 (SQL, segurança, telas, publicação); os achados reais foram corrigidos.
 
 - **Ambiente de testes [decidido].** O antigo projeto de produção
-  (`Finances-DB`) virou o projeto de testes: backup antes
-  (`financas-backups/2026-12-04_antigo_antes_virar_teste/`), `db reset` com as
+  (o original, da v1) virou o projeto de testes: backup completo antes, `db reset` com as
   migrations do repositório e cópia completa do oficial (usuário com a mesma
   senha e MFA, sem sessões; todos os dados do `public`, menos
   `inscricoes_push`). Conferido: contagens iguais e impressão digital (md5)
@@ -2086,14 +2653,21 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
     workflow "Teste (branch)" confere o build no push do `teste` e dispara o
     "Deploy PWA" (`workflow_run`, a partir do `main`), que monta o site com o
     oficial (`main`) e o teste (`teste`). O build do teste usa os secrets
-    `SUPABASE_URL`/`SUPABASE_ANON_KEY` (os do antigo projeto de produção). O
-    keepalive voltou a pingar esse projeto.
+    `SUPABASE_URL`/`SUPABASE_ANON_KEY` (os do antigo projeto de produção); o
+    oficial usa `SUPABASE_URL_V2`/`SUPABASE_PUBLISHABLE_KEY_V2`. O
+    keepalive voltou a pingar esse projeto. *(Nomes herdados da história deste
+    repositório; num repositório novo, preferir nomes neutros, seção 0.)*
   - **Recopiar o oficial:** `scripts/copiar-oficial-para-teste.ps1 -Confirmar`
     (backup do teste, dump do oficial, reset, restauração, conferência das
     contagens). Recusa rodar se o repositório estiver vinculado ao oficial ou
     se houver variável `SUPABASE_*` de alvo no terminal; passa o projeto de
     testes explicitamente ao `db reset`; apaga os dumps no fim (têm o hash da
-    senha e o segredo do MFA).
+    senha e o segredo do MFA). As pastas usadas são fixas
+    (`%USERPROFILE%\.financas\v2` para o oficial, `%USERPROFILE%\.financas\copia`
+    e a pasta de backups ao lado do repositório), assim como o
+    `%USERPROFILE%\.financas\pluggy.env`. Com outro app na mesma máquina, usar
+    pastas e arquivo de credenciais separados por pessoa, para nenhum script ou
+    `db push` cair no projeto de outra pessoa.
   - **Publicação isolada:** o teste é montado num job separado, só leitura e
     sem credenciais, a partir do commit conferido; se falhar, o oficial é
     publicado mesmo assim (sem `/teste/`). O service worker do oficial ignora
@@ -2103,9 +2677,11 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
     (`<usuario>.github.io`), então divide o armazenamento do navegador com o
     oficial. O isolamento é de dados (outro banco), não de código: o código do
     teste é o mesmo que vai para o oficial. Para isolar também o navegador,
-    publicar o teste em outro domínio (ex.: Cloudflare Pages).
-  - As 119 transações manuais que só existiam na produção antiga continuam no
-    backup final (`2026-12-04_producao_BACKUP_FINAL_encerramento`).
+    publicar o teste em outro domínio (ex.: Cloudflare Pages). Os caminhos
+    `/financas-app/`, `/financas-app/teste/` e `/financas-app/v2/` vêm do nome
+    deste repositório (`BASE_PATH`); outro repositório terá outros.
+  - Os lançamentos manuais que só existiam na produção antiga (14.21 item 5)
+    continuam no backup final dela.
 - **Configuração na engrenagem [decidido].** Saiu da barra de abas e virou um
   ícone no topo de todas as telas.
 - **Aba Parcelamentos [decidido].** Substitui "Parcelar": lista com o andamento
@@ -2116,10 +2692,10 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
   transações, por causa dos pedidos divididos em séries). Editar e
   excluir são UPDATE/DELETE diretos (RLS do dono + MFA); a quantidade de
   parcelas não pode ficar menor que as já conferidas pelo banco. Ao excluir, o
-  gatilho `parcelamentos_devolver_transacao` (14.20) devolve para o Revisar as
+  gatilho `parcelamentos_devolver_transacao` (14.19) devolve para o Revisar as
   transações ligadas a ele.
-- **Valores fixos na Configuração [decidido].** Salário, almoço, assinaturas e
-  contas (`recorrentes`): editar valor, descrição, categoria e dia; criar novo;
+- **Valores fixos na Configuração [decidido].** Salário, descontos de folha
+  (ex.: vale), assinaturas e contas (`recorrentes`): editar valor, descrição, categoria e dia; criar novo;
   encerrar; retomar.
   - **Mudar o valor vale "a partir de" um mês** (`alterar_valor_recorrente`):
     os meses anteriores sem valor próprio ganham uma execução `previsto` com o
@@ -2129,7 +2705,7 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
     estimado (teto de gasto) não congela nada: passado já vale zero (limite: a
     `v_reserva_estimados`, que nenhuma tela usa, recalcula a reserva passada
     com o teto novo).
-  - **Valor do mês em todo lugar:** `folha_despesas_no_ciclo` (almoço na folha
+  - **Valor do mês em todo lugar:** `folha_despesas_no_ciclo` (despesa na folha
     → líquido esperado do salário e bruto de salário pago) e o motor (passos
     2b e 3) usam `coalesce(execucao.valor_realizado, valor_previsto)`, então o
     mês guardado com o valor antigo é comparado com o valor antigo.
@@ -2145,6 +2721,9 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
   - **Dia do salário continua fixo** (penúltimo dia do mês; sábado/domingo,
     sexta antes). A tela mostra a regra. Torná-la configurável fica para a
     replicação do app para outras pessoas: muda o recorte de todos os meses.
+    Também fixos: o dia 28 gravado como `dia_referencia` de um valor fixo de
+    folha (`app/src/pages/valoresFixos.ts`) e o texto da tela que descreve a
+    regra. São parâmetros desta pessoa (seção 4, "Parâmetros desta pessoa").
 
 ### 14.41 Agendamento no Supabase, acentos e diagnóstico das notificações (06/12/2026) [decidido]
 
@@ -2157,6 +2736,8 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
   (o banco só enfileira o pedido HTTP; um processo de fundo faz a chamada).
   Migration `20261206000003`, função `privado.disparar_sincronizacao()` num
   schema fora da API, sem permissão para anon, authenticated nem service_role.
+  Os horários seguem os de 14.29 (escolhidos pelos bancos deste usuário) e
+  dependem de `pg_cron`, `pg_net` e Vault ativos no projeto.
 - **Segredos:** o endereço da função e o segredo de disparo ficam no Vault
   (`pluggy_sync_url`, `pluggy_sync_secret`), nunca no repositório. O segredo do
   agendamento é próprio (`SYNC_SECRET_CRON` na função, mínimo de 32
@@ -2180,8 +2761,8 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
 ### 14.42 Teste de notificação pelo servidor e aparelhos inscritos (10/12/2026) [decidido]
 
 - **Por quê:** o servidor enviava (o serviço de push respondia 201) e o
-  celular, um Samsung com o app instalado pelo Samsung Internet, não mostrava
-  nada. O botão "Testar" só simulava no próprio aparelho e não mostrava
+  celular, um Android com o app instalado por um navegador que não o Chrome,
+  não mostrava nada. O botão "Testar" só simulava no próprio aparelho e não mostrava
   problema de entrega.
 - **Prioridade alta:** a `pluggy-sync` envia com `Urgency: high` (antes
   `normal`, que o Android pode segurar com a tela apagada). TTL continua 12 h.
@@ -2198,7 +2779,9 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
   foi dada, ele reconfirma a inscrição (cria de novo se sumiu; apaga a antiga
   se o navegador trocou o endereço). A Configuração lista os aparelhos e tem um
   passo a passo "Não chegou?" (permissão do navegador, notificações do Android,
-  suspensão de apps da Samsung, instalar pelo Chrome).
+  suspensão de apps em segundo plano do fabricante, instalar pelo Chrome). O
+  texto atual dessa ajuda cita os menus de um fabricante de Android
+  (`app/src/pages/configuracao.ts`): num app novo, ajustar ao celular da pessoa.
 - **Revisão independente (corrigido antes de publicar):** a função só envia o
   teste se quem pediu for o dono (`user_id` no corpo = `OWNER_USER_ID`, senão
   403); trava por usuário (`pg_advisory_xact_lock`) contra pedidos
@@ -2209,33 +2792,40 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
   conta pela API de login (a chave pública está no app). Só existe a conta do
   dono e o RLS + MFA isolam qualquer outra, mas o certo é desligar "Allow new
   users to sign up" no painel do Supabase (Authentication) nos dois projetos.
-- **Samsung Internet:** suporta Web Push e usa o mesmo serviço do Google
-  (FCM). Em celular Samsung a entrega depende de o navegador não estar em
-  "Apps em suspensão"/"suspensão profunda". Desde 2026 a instalação de PWA pelo
-  Samsung Internet está instável (Play Protect); o Chrome é o caminho mais
-  previsível.
+  *Concluído em 11/12/2026: o usuário desligou nos dois projetos (oficial e
+  testes). Em projeto novo é passo obrigatório (seção 0.4).*
+- **Navegador do fabricante no Android (ex.: Samsung Internet):** suporta Web
+  Push e usa o mesmo serviço do Google (FCM). A entrega depende de o navegador
+  não estar na lista de apps suspensos/em suspensão profunda da economia de
+  bateria do aparelho. Desde 2026 a instalação de PWA por esse navegador está
+  instável (Play Protect); o Chrome é o caminho mais previsível.
 
-**Saldos pela Pluggy (pesquisa, sem mudança ainda).** A Pluggy atualiza o saldo
+**Saldos pela Pluggy (pesquisa, sem mudança ainda).** *(Superado por 14.43:
+`historico_saldos`, `v_saldo_real`, aba Poupança e a poupança fora do "Saldo de
+hoje".)* A Pluggy atualiza o saldo
 das contas a cada atualização do item (Meu Pluggy: a cada 24 h, horário dela).
 O que é semanal é a lista/detalhes das contas, identidade e detalhes de
 investimentos. A `pluggy-sync` já grava `balance` de cada conta em
 `contas_pluggy.saldo` (só o último valor, com `saldo_em` = hora da leitura, e o
 cartão no mesmo campo), mas nenhuma tela usa. Ideia registrada para depois:
 histórico diário por conta, conferência saldo real × previsto na data do dado
-do banco, e uma aba Poupança (contas conectadas hoje: BB, Bradesco, Nubank,
-PicPay e Santander; o BB substituiu o Inter, ver 14.x "Inter saiu do painel";
-o Bradesco tem uma poupança conectada sem movimento). Antes, decidir se a poupança sai do "Saldo de
-hoje" (a decisão registrada hoje é "Saldo de hoje" = contas corrente +
-poupança, sem cartões).
+do banco, e uma aba Poupança (entre as contas conectadas há uma poupança sem
+movimento; a troca de conexões está em 14.36). Antes, decidir se a poupança sai
+do "Saldo de hoje" (a decisão registrada até então era "Saldo de hoje" = contas
+corrente + poupança, sem cartões, 14.17).
 
-### 14.43 Poupança e saldo real × esperado (11/12/2026) [decidido; no ambiente de testes]
+### 14.43 Poupança e saldo real × esperado (11/12/2026) [decidido; publicado no oficial em 13/12/2026]
 
-Decisões do usuário (substituem a decisão de 14.x "Saldo de hoje = corrente +
+Publicado no oficial em 13/12/2026 junto com 14.44 (migrations
+`20261211000001..0003` e `20261212000001..0002`; 322 testes passando no
+oficial).
+
+Decisões do usuário (substituem a decisão de 14.17 "Saldo de hoje = corrente +
 poupança"):
 
-- **Conta da poupança:** a poupança (`SAVINGS_ACCOUNT`) do Bradesco, já
-  conectada. O saldo inteiro dela é o dinheiro guardado; nenhuma conta corrente
-  é dividida entre "guardado" e "gasto".
+- **Conta da poupança:** uma conta poupança (`SAVINGS_ACCOUNT`) já conectada,
+  de um dos bancos do usuário. O saldo inteiro dela é o dinheiro guardado;
+  nenhuma conta corrente é dividida entre "guardado" e "gasto".
 - **A poupança sai do "Saldo de hoje".** A previsão passa a tratar só o dinheiro
   disponível. Guardar é uma saída do ciclo e resgatar é uma entrada, com
   categorias próprias. A transferência entre uma conta sua e a poupança deixa de
@@ -2260,10 +2850,16 @@ CLI no stderr e a contar `historico_saldos`).
   que a Pluggy atualizou o banco: `item.statusDetail.accounts.lastUpdatedAt`,
   senão `item.lastUpdatedAt`. A `pluggy-sync` regrava a foto do dia só com dado
   igual ou mais novo. O app só lê (RLS + `exige_mfa`). A migration cria a
-  primeira foto a partir do último saldo lido das contas ainda conectadas (o
-  Inter fica fora).
-- **Conta poupança:** `contas_pluggy.eh_poupanca` (no máximo uma por usuário),
-  marcada para a poupança do Bradesco.
+  primeira foto a partir do último saldo lido das contas ainda conectadas (a
+  conta do banco que saiu do painel, 14.36, fica fora).
+- **Conta poupança:** `contas_pluggy.eh_poupanca` (no máximo uma por usuário,
+  índice `contas_pluggy_uma_poupanca`). A migration marca a conta
+  `SAVINGS_ACCOUNT` cujo `banco` (o rótulo de `PLUGGY_ITEMS`, 14.8) é o deste
+  usuário. **Num projeto novo isso não funciona sozinho:** a migration roda
+  antes da primeira sincronização (não há conta para marcar) e o nome do banco
+  é outro. Não há tela para escolher a conta: num app novo, marcar
+  `eh_poupanca` depois da primeira sincronização (ou criar a escolha na
+  Configuração) e decidir se uma poupança só basta.
 - **Categorias:** `categorias.papel` (`guardar_poupanca` = despesa,
   `resgate_poupanca` = receita), uma de cada por usuário: "Guardar na poupança" e
   "Resgate da poupança". O nome pode mudar; o papel não.
@@ -2281,6 +2877,8 @@ CLI no stderr e a contar `historico_saldos`).
 
      O outro lado vira `interna`.
   4. Rendimento, tarifa, IOF e Pix de terceiro ficam só na poupança (`ignorada`).
+     O rendimento é reconhecido pelo tipo de operação e pelos textos do extrato
+     da poupança deste usuário; outro banco pode usar outro texto.
 
   **Passo P2:** a linha da conta corrente que chega depois de um movimento da
   poupança que já conta vira `interna`. O passo 0 não pareia mais com a
@@ -2327,7 +2925,8 @@ adversarial achou 9 problemas, todos corrigidos e com teste:
 4. **Dia da foto** (`dia_da_foto`): a Pluggy atualiza cada banco uma vez por dia
    (no copiado, entre 15h e 23h). A foto vale como o saldo do fim daquele dia;
    antes do meio-dia, como o fim do dia anterior. O que passa pela conta depois
-   da hora da foto entra na foto seguinte.
+   da hora da foto entra na foto seguinte. O fuso (`America/Sao_Paulo`) e o
+   corte de 12 h estão fixos e foram calibrados pelos bancos deste usuário.
 5. "Usar este saldo" recusa (e o app esconde) quando as fotos dos bancos têm
    mais de 1 dia de diferença.
 6. Aba Poupança: entrou/saiu pelos movimentos da conta poupança que já contam,
@@ -2346,11 +2945,11 @@ adversarial achou 9 problemas, todos corrigidos e com teste:
 - Na aba Poupança, o cartão do mês ficou rotulado como os lançamentos das
   categorias Guardar/Resgate (o que entra na previsão). O cartão do saldo usa
   os movimentos da conta poupança.
-- Testes: 304, todos passando no ambiente de testes.
+- Testes: 304, todos passando no ambiente de testes (na época).
 
 
 Ajuste depois da recópia de 12/12/2026 (dados reais após a sincronização de 11/12):
-- Uma transferência real da corrente do Bradesco para a poupança já tinha sido
+- Uma transferência real da conta corrente para a poupança já tinha sido
   casada pelo motor antigo como transferência entre contas próprias
   ('interna'). Como o motor novo só olha o que ainda não foi revisado, ela não
   virava Guardar.
@@ -2359,16 +2958,21 @@ Ajuste depois da recópia de 12/12/2026 (dados reais após a sincronização de 
   o motor de novo. O que o usuário decidiu à mão não muda. No teste, a
   transferência virou "Guardar na poupança", com o outro lado como
   'interna' (sem contar duas vezes).
-- scripts/copiar-oficial-para-teste.ps1: o oficial ainda não tem o esquema
-  novo, então, depois de restaurar, o script refaz a marcação da poupança, as
-  categorias, a primeira foto de saldo e esse reprocessamento, e passa o motor.
-  A contagem de comparação não inclui mais historico_saldos.
+- scripts/copiar-oficial-para-teste.ps1: enquanto o oficial não tinha o
+  esquema novo, depois de restaurar, o script refazia a marcação da poupança,
+  as categorias, a primeira foto de saldo e esse reprocessamento, e passava o
+  motor. A contagem de comparação não inclui mais historico_saldos. *(Com a
+  publicação no oficial em 13/12/2026, o oficial já tem o esquema e os dados
+  da poupança. O passo pós-cópia continua no script e deve ser revisto: pode
+  sair numa próxima mudança. Num app novo, ele não faz sentido.)*
 
-### 14.44 Rendimento da poupança (12/12/2026) [no ambiente de testes]
+### 14.44 Rendimento da poupança (12/12/2026) [publicado no oficial em 13/12/2026]
 
 Pedido: campo na Configuração para a taxa de rendimento da poupança, e o saldo
 da poupança atualizado e previsto com base na leitura do banco e no cálculo
 com o rendimento, como o saldo acumulado do Resumo.
+
+Publicado no oficial em 13/12/2026 junto com 14.43 (ver o início de 14.43).
 
 Antes, uma dúvida respondida: a transferência para a poupança de 11/12 tinha
 sido casada no oficial pela regra de transferências próprias (14.37, motor
@@ -2379,7 +2983,11 @@ de verdade. Nada a mudar na regra.
 Construção (migration 20261212000002_poupanca_rendimento):
 - config.taxa_poupanca: fração ao mês (0.005 = 0,5% a.m.), padrão 0,5% (regra
   legal da poupança com Selic acima de 8,5% a.a., sem a TR), limite 10% a.m.
-  A tela de Configuração mostra e grava em %.
+  A tela de Configuração mostra e grava em %. A aba supõe uma caderneta
+  tradicional: quem guarda em CDB, Tesouro ou "cofrinho" de banco digital tem
+  outro rendimento e, em geral, outro tipo de conta na Pluggy (não
+  `SAVINGS_ACCOUNT`); nesse caso a taxa e a marcação da conta (14.43) precisam
+  ser revistas.
 - fator_poupanca(taxa, de, até) = (1 + taxa) ^ (dias / 30): rendimento
   composto por dia. Aproximação assumida: a poupança de verdade credita no
   aniversário de cada depósito; aqui cada real rende desde o dia em que
@@ -2410,4 +3018,55 @@ Construção (migration 20261212000002_poupanca_rendimento):
      vencido no ciclo atual (conta uma vez, a partir de hoje) e previsto de
      ciclo fechado (não conta).
 - Testes: 24_poupanca_rendimento (18); o 23 fixa a taxa em zero nas contas que
-  não tratam de rendimento.
+  não tratam de rendimento. Total da bateria: 322 testes, passando no ambiente
+  de testes e no oficial (13/12/2026).
+
+### 14.45 Mesma transação gravada duas vezes (13/12/2026) [no ambiente de testes]
+
+Relato do usuário: Pix do Bradesco para conta própria ("PIX ENVIADO - DES:
+<nome do titular> ...") aparecia para revisar, embora "DES" + o nome do
+titular deixe claro que é para si.
+
+Investigação (dados do oficial, só contagens):
+- "DES" é "destinatário" e aparece em **todo** Pix enviado pelo Bradesco,
+  inclusive para terceiros: sozinho não identifica nada.
+- Os Pix que estavam para revisar tinham um "gêmeo" já casado como
+  transferência interna: **mesmo id da Pluggy**, mesma conta e valor, texto
+  diferente, gravado um dia depois. O banco reescreve a descrição (às vezes a
+  data) de uma transação que já chegou; como a `chave_dedupe` é o hash de
+  conta|data|valor|descrição (14.17), a sincronização gravava uma segunda
+  linha. A cópia vinha sem o documento do destinatário (fica para revisar);
+  a original continuava casada e marcada como removida.
+- Pior caso: 15 transações com cópias (BB e Bradesco), e 4 lançamentos de
+  "Juros e tarifas" confirmados em dobro (contavam duas vezes no saldo).
+- Uma regra por nome do titular não resolveria (o que faltava era a mesma
+  transação ser reconhecida) e pegaria terceiros com nome parecido (o
+  Bradesco corta o nome em cerca de 20 letras).
+
+Correção (migration `20261213000001_duplicadas_pluggy`, função `pluggy-sync`):
+- `consolidar_duplicadas_pluggy(uid)`: para cada (usuário, conta, id da
+  Pluggy) com mais de uma linha **de mesmo valor e sentido**, fica uma só:
+  - fica a mais antiga já decidida, nesta ordem: vinculada (ligada a algo que
+    já existia), confirmada (o app criou o lançamento), ignorada, o resto;
+  - o que só a cópia decidiu é desfeito como no Desfazer (lançamento criado
+    por ela apagado; lançamento digitado ou valor fixo que ela pagou volta ao
+    que era; quem estava preso a ela como 'interna' volta ao motor), exceto
+    se a que fica aponta para o mesmo lançamento/valor fixo;
+  - a que fica recebe da versão mais recente a chave, a data, o texto e os
+    dados de cartão; mantém o documento já visto e o Desfazer feito em
+    qualquer das cópias;
+  - valor ou sentido diferentes (o banco corrigiu o valor): não junta; as
+    linhas ficam para o usuário.
+- A sincronização chama a função antes do motor; não marca como removida uma
+  linha cujo id da Pluggy veio na mesma leitura (senão o Ignorar se perdia);
+  e `transferencia_propria` não volta a nulo quando o banco reenvia sem o
+  documento.
+- O id da Pluggy muda quando o item é apagado e recriado; aí o hash continua
+  sendo a proteção.
+- Revisão adversarial (2 revisores) achou 5 pontos, todos corrigidos e
+  cobertos no teste 25 (valor corrigido, Ignorar, Desfazer da cópia, mesmo
+  valor fixo nas duas, estado relido depois dos gatilhos).
+- Efeito simulado no oficial: 16 cópias apagadas, 4 lançamentos em dobro
+  removidos, fila de revisão 578 → 573 (sai o Pix para si; entra um resgate
+  de aplicação que estava preso a uma cópia).
+- Testes: 25_duplicadas_pluggy (20); 342 no total, todos passando no teste.
