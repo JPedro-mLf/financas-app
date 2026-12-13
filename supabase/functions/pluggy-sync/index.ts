@@ -305,6 +305,7 @@ Deno.serve(async (req) => {
           }
 
           const chaves = linhas.map((l) => l.chave_dedupe);
+          const ids = linhas.map((l) => l.pluggy_id);
           const jaExistem = chaves.length
             ? (await sql`select count(*)::int as n from transacoes_bancarias
                          where user_id = ${uid} and chave_dedupe = any(${chaves})`)[0].n
@@ -323,7 +324,10 @@ Deno.serve(async (req) => {
                   tipo_pagamento = excluded.tipo_pagamento,
                   parcela_numero = excluded.parcela_numero,
                   parcela_total = excluded.parcela_total,
-                  transferencia_propria = excluded.transferencia_propria,
+                  -- Documento ja visto nao se perde quando o banco reenvia a
+                  -- transacao sem ele (14.45).
+                  transferencia_propria = coalesce(excluded.transferencia_propria,
+                                                   transacoes_bancarias.transferencia_propria),
                   removida_em = null,
                   estado = case when transacoes_bancarias.estado = 'removida'
                                 then 'para_revisar'::estado_banco else transacoes_bancarias.estado end,
@@ -339,7 +343,10 @@ Deno.serve(async (req) => {
                    removida_em = now(), atualizada_em = now()
              where user_id = ${uid} and conta_pluggy_id = ${conta.id}
                and data >= ${desde} and removida_em is null and estado <> 'removida'
-               and not (chave_dedupe = any(${chaves}))`;
+               and not (chave_dedupe = any(${chaves}))
+               -- Mesma transacao com texto/data reescritos (veio com outra
+               -- chave): nao sumiu; a consolidacao junta as duas (14.45).
+               and (pluggy_id is null or not (pluggy_id = any(${ids})))`;
           removidas += r.count;
         }
 
@@ -361,7 +368,11 @@ Deno.serve(async (req) => {
     }
 
     let casadas: number | null = null;
+    let duplicadas: number | null = null;
     if (!simular) {
+      // Mesma transacao da Pluggy gravada de novo porque o banco trocou a
+      // descricao ou a data (o hash da chave mudou): fica uma so (14.45).
+      duplicadas = (await sql`select consolidar_duplicadas_pluggy(${uid}) as n`)[0].n;
       casadas = (await sql`select casar_transacoes_bancarias(${uid}) as n`)[0].n;
     }
     // Notificacao (14.39): so se entrou algo novo na fila de revisao. So
@@ -381,7 +392,7 @@ Deno.serve(async (req) => {
         });
       }
     }
-    const corpoResposta = { simular, dias, desde, itens: resumo, casadas_automaticamente: casadas, push };
+    const corpoResposta = { simular, dias, desde, itens: resumo, duplicadas_removidas: duplicadas, casadas_automaticamente: casadas, push };
     console.log(JSON.stringify(corpoResposta));
     return Response.json(corpoResposta, { status: resumo.some((r) => r.erro) ? 207 : 200 });
   } catch (e) {
