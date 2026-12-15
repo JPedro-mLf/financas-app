@@ -16,7 +16,7 @@ type Config = {
   dia_vencimento: number;
   horizonte_meses: number;
   taxa_cheque_especial: number;
-  taxa_poupanca: number;
+  percentual_cdi: number;
 };
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa'; ativa: boolean };
 type Desconto = { id: string; descricao: string; percentual: number | null; valor_fixo: number | null };
@@ -74,13 +74,13 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
             value="${Number(((config?.taxa_cheque_especial ?? 0.08965) * 100).toFixed(3))}" required>
         </label>
         <p class="msg">Cobrado na previsão sobre o saldo acumulado que terminar um mês negativo.</p>
-        <label>Rendimento da poupança (% ao mês)
-          <input type="number" name="taxa_poupanca" min="0" max="10" step="0.001" inputmode="decimal"
-            value="${Number(((config?.taxa_poupanca ?? 0.005) * 100).toFixed(3))}" required>
+        <label>Rendimento da poupança (% do CDI)
+          <input type="number" name="percentual_cdi" min="0" max="300" step="0.01" inputmode="decimal"
+            value="${Number(config?.percentual_cdi ?? 100)}" required>
         </label>
-        <p class="msg">Usado na aba Poupança: o saldo esperado e a previsão de cada mês somam esse rendimento.
-          A regra da poupança é 0,5% ao mês mais a TR (quando a Selic passa de 8,5% ao ano); confira o valor
-          no extrato do seu banco.</p>
+        <p class="msg">Quanto do CDI a sua conta rende: 100 para 100% do CDI, 115 para 115% do CDI. O CDI de
+          cada dia vem do Banco Central na sincronização; o saldo esperado e a previsão de cada mês da aba
+          Poupança somam esse rendimento (só em dia útil, sem imposto de renda).</p>
         <button type="submit">Salvar</button>
         <p class="msg" id="msg-config" hidden></p>
       </form>
@@ -337,7 +337,7 @@ function wireConfigForm(page: HTMLElement, userId: string | undefined): void {
       horizonte_meses: Number(dados.get('horizonte_meses')),
       // A tela fala em %; o banco guarda a fracao (8,965% -> 0.08965).
       taxa_cheque_especial: Number((Number(dados.get('taxa_cheque_especial')) / 100).toFixed(5)),
-      taxa_poupanca: Number((Number(dados.get('taxa_poupanca')) / 100).toFixed(5)),
+      percentual_cdi: Number(Number(dados.get('percentual_cdi')).toFixed(2)),
     });
 
     msg.hidden = false;

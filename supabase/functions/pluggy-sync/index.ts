@@ -14,6 +14,8 @@
 //     nomes) e DESCARTADO; so o booleano `transferencia_propria` sobrevive.
 //   - Logs e resposta: so contagens. Nunca descricoes, valores ou documentos.
 //   - Saldo: so o numero de cada conta, numa foto por dia (historico_saldos, 14.43).
+//   - CDI: so le a API publica do Banco Central (cdi_diario, 14.46); nada do
+//     usuario vai na requisicao.
 //   - Escreve direto no Postgres (SUPABASE_DB_URL, injetada pelo runtime), sem
 //     depender das chaves da API.
 //
@@ -109,6 +111,41 @@ function parcelaDoTexto(descricao: string): { numero: number; total: number } | 
   return total >= 2 && total <= 48 && numero >= 1 && numero <= total ? { numero, total } : null;
 }
 
+// CDI de cada dia util (ESPECIFICACAO.md 14.46): API publica do Banco Central,
+// SGS serie 12, % ao dia. Sem credencial e sem dado do usuario na requisicao.
+// Rele os ultimos 7 dias (correcoes) e, na primeira vez, 400 dias. Periodo sem
+// dia util (fim de semana) volta 404: nada novo. Retorna quantos dias gravou.
+const SGS_CDI = 'https://api.bcb.gov.br/dados/serie/bcdata.sgs.12/dados';
+
+async function atualizarCdi(sql: postgres.Sql): Promise<number> {
+  const [{ ultima }] = await sql`select max(data)::text as ultima from cdi_diario`;
+  const hoje = new Date(Date.now() - 3 * 3600e3); // relogio de Brasilia (UTC-3)
+  const inicio = ultima
+    ? new Date(Date.parse(`${ultima}T00:00:00Z`) - 7 * 864e5)
+    : new Date(hoje.getTime() - 400 * 864e5);
+  const br = (d: Date) => d.toISOString().slice(0, 10).split('-').reverse().join('/');
+  const r = await fetch(`${SGS_CDI}?formato=json&dataInicial=${br(inicio)}&dataFinal=${br(hoje)}`, {
+    headers: { Accept: 'application/json' },
+    signal: AbortSignal.timeout(20000),
+  });
+  if (r.status === 404) return 0;
+  if (!r.ok) throw new Error(`Banco Central -> ${r.status}`);
+  const dados = await r.json();
+  if (!Array.isArray(dados)) throw new Error('Banco Central: resposta inesperada');
+  const linhas = dados.map((x: { data?: unknown; valor?: unknown }) => {
+    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(x.data ?? ''));
+    const taxa = Number(x.valor);
+    if (!m || !Number.isFinite(taxa) || taxa < 0 || taxa >= 1) throw new Error('Banco Central: valor fora do esperado');
+    return { data: `${m[3]}-${m[2]}-${m[1]}`, taxa };
+  });
+  if (linhas.length === 0) return 0;
+  await sql`
+    insert into cdi_diario ${sql(linhas, 'data', 'taxa')}
+    on conflict (data) do update set taxa = excluded.taxa, atualizado_em = now()
+      where cdi_diario.taxa is distinct from excluded.taxa`;
+  return linhas.length;
+}
+
 function env(nome: string): string {
   const v = Deno.env.get(nome);
   if (!v) throw new Error(`secret ausente: ${nome}`);
@@ -192,6 +229,17 @@ Deno.serve(async (req) => {
 
     // Marca o inicio no relogio do banco: o que for criado daqui em diante e "novo".
     const [{ inicio }] = await sql`select now() as inicio`;
+
+    // CDI do Banco Central (14.46): falhar aqui nao impede a leitura dos
+    // bancos; a poupanca segue com a ultima taxa gravada.
+    const cdi: Record<string, unknown> = {};
+    if (!simular) {
+      try {
+        cdi.dias_lidos = await atualizarCdi(sql);
+      } catch (e) {
+        cdi.erro = (e as Error).message;
+      }
+    }
 
     const auth = await fetch(`${API}/auth`, {
       method: 'POST',
@@ -392,7 +440,7 @@ Deno.serve(async (req) => {
         });
       }
     }
-    const corpoResposta = { simular, dias, desde, itens: resumo, duplicadas_removidas: duplicadas, casadas_automaticamente: casadas, push };
+    const corpoResposta = { simular, dias, desde, itens: resumo, cdi, duplicadas_removidas: duplicadas, casadas_automaticamente: casadas, push };
     console.log(JSON.stringify(corpoResposta));
     return Response.json(corpoResposta, { status: resumo.some((r) => r.erro) ? 207 : 200 });
   } catch (e) {

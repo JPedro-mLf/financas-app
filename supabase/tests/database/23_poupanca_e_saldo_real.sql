@@ -158,7 +158,7 @@ select is((select saldo_esperado from v_saldo_real where user_id = 'aaaa2323-000
 select is(saldo_esperado_em('aaaa2323-0000-0000-0000-000000000001', current_date),
   1350.00, 'esperado hoje desconta o que saiu depois');
 -- Sem rendimento aqui (a taxa tem o teste 24).
-update config set taxa_poupanca = 0 where user_id = 'aaaa2323-0000-0000-0000-000000000001';
+update config set percentual_cdi = 0 where user_id = 'aaaa2323-0000-0000-0000-000000000001';
 select is((select saldo_esperado from v_poupanca where user_id = 'aaaa2323-0000-0000-0000-000000000001'),
   970.00, 'poupanca esperada: primeira foto + entradas - saidas que contam');
 select is((select diferenca from v_poupanca where user_id = 'aaaa2323-0000-0000-0000-000000000001'),

@@ -4,7 +4,8 @@ import { esc, formatBRL, formatData, rotuloCiclo, todayISO } from '../lib/format
 // Aba Poupanca (ESPECIFICACAO.md 14.43). So exibe: o saldo esperado, a
 // diferenca e o que conta como Guardar/Resgate sao decididos no banco
 // (v_poupanca, v_poupanca_projecao, v_movimentos_poupanca, v_extrato_poupanca
-// e o motor). O rendimento usa config.taxa_poupanca (14.44).
+// e o motor). O rendimento usa o CDI do Banco Central (cdi_diario) vezes
+// config.percentual_cdi (14.46).
 
 type Poupanca = {
   banco: string;
@@ -16,7 +17,10 @@ type Poupanca = {
   resgatado: number | null;
   saldo_esperado: number | null;
   diferenca: number | null;
-  taxa_mensal: number | null;
+  percentual_cdi: number | null;
+  cdi_data: string | null;
+  cdi_anual: number | null;
+  cdi_mensal: number | null;
   rendimento_estimado: number | null;
   saldo_hoje_estimado: number | null;
 };
@@ -71,7 +75,7 @@ export async function renderPoupanca(page: HTMLElement): Promise<void> {
       .from('v_poupanca')
       .select(
         'banco, data_saldo, saldo_real, data_inicio, saldo_inicio, guardado, resgatado, saldo_esperado, diferenca, ' +
-          'taxa_mensal, rendimento_estimado, saldo_hoje_estimado',
+          'percentual_cdi, cdi_data, cdi_anual, cdi_mensal, rendimento_estimado, saldo_hoje_estimado',
       )
       .maybeSingle(),
     supabase.from('contas_pluggy').select('conta_pluggy_id').eq('eh_poupanca', true).maybeSingle(),
@@ -126,6 +130,7 @@ export async function renderPoupanca(page: HTMLElement): Promise<void> {
 
   page.innerHTML = `
     <h1>Poupança</h1>
+    ${avisoCdiAntigo(p)}
     ${renderSaldo(p)}
     ${renderPrevisao(p, previsao)}
     ${renderCiclo(ciclo, movimentos)}
@@ -143,7 +148,7 @@ function renderSaldo(p: Poupanca): string {
       </section>`;
   }
   const dif = Number(p.diferenca ?? 0);
-  const temTaxa = Number(p.taxa_mensal ?? 0) > 0;
+  const temTaxa = Number(p.percentual_cdi ?? 0) > 0 && p.cdi_data != null;
   const mesmoDia = p.data_inicio == null || p.data_inicio === p.data_saldo;
   return `
     <section class="cartao">
@@ -161,21 +166,44 @@ function renderSaldo(p: Poupanca): string {
           : `<p>Esperado pelo app em ${formatData(p.data_saldo)}: ${formatBRL(p.saldo_esperado)}</p>
       <p class="msg">Saldo em ${formatData(p.data_inicio!)} (${formatBRL(p.saldo_inicio)})
         + entrou ${formatBRL(p.guardado)} − saiu ${formatBRL(p.resgatado)}
-        ${temTaxa ? `+ rendimento estimado ${formatBRL(p.rendimento_estimado)} (${formatTaxa(p.taxa_mensal)} ao mês)` : '(sem rendimento: taxa zero na Configuração)'}.</p>
+        ${temTaxa ? `+ rendimento estimado ${formatBRL(p.rendimento_estimado)} (${descreverTaxa(p)})` : `(${semRendimento(p)})`}.</p>
       <p class="acumulado"><strong>Diferença: ${formatBRL(dif)}</strong></p>
       <p class="msg">${
         dif === 0
           ? 'O saldo do banco bate com o que o app esperava.'
           : temTaxa
-            ? 'A diferença é o rendimento acima ou abaixo da taxa informada, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate. Se ela crescer sempre no mesmo sentido, ajuste a taxa em Configuração.'
+            ? 'A diferença é o rendimento acima ou abaixo do percentual do CDI informado, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate. Se ela crescer sempre no mesmo sentido, ajuste o percentual em Configuração.'
             : 'A diferença é o rendimento, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate.'
       }</p>`
       }
     </section>`;
 }
 
-function formatTaxa(taxa: number | null): string {
-  return `${(Number(taxa ?? 0) * 100).toLocaleString('pt-BR', { maximumFractionDigits: 3 })}%`;
+function formatPct(valor: number | null, casas: number): string {
+  return `${Number(valor ?? 0).toLocaleString('pt-BR', { maximumFractionDigits: casas })}%`;
+}
+
+// "115% do CDI · CDI 1,08% ao mês (13,65% ao ano) em 14/12/2026"
+function descreverTaxa(p: Poupanca): string {
+  return `${formatPct(p.percentual_cdi, 2)} do CDI · CDI ${formatPct(Number(p.cdi_mensal ?? 0) * 100, 2)} ao mês` +
+    ` (${formatPct(Number(p.cdi_anual ?? 0) * 100, 2)} ao ano) em ${formatData(p.cdi_data!)}`;
+}
+
+// O CDI sai todo dia útil; mais de 5 dias sem taxa nova (feriado prolongado
+// cabe nisso) indica que a busca no Banco Central está falhando. A previsão
+// segue com a última taxa, então avisa.
+function avisoCdiAntigo(p: Poupanca): string {
+  if (p.cdi_data == null || Number(p.percentual_cdi ?? 0) === 0) return '';
+  const dias = (Date.parse(todayISO()) - Date.parse(p.cdi_data)) / 864e5;
+  if (dias <= 5) return '';
+  return `<p class="msg erro">O CDI não é atualizado desde ${formatData(p.cdi_data)}: a busca no Banco Central
+    está falhando. O rendimento usa a última taxa conhecida até a próxima sincronização dar certo.</p>`;
+}
+
+function semRendimento(p: Poupanca): string {
+  return p.cdi_data == null
+    ? 'sem rendimento: o CDI ainda não chegou do Banco Central; vem na próxima sincronização'
+    : 'sem rendimento: 0% do CDI na Configuração';
 }
 
 function renderPrevisao(p: Poupanca, previsao: Previsao[]): string {
@@ -184,7 +212,8 @@ function renderPrevisao(p: Poupanca, previsao: Previsao[]): string {
     <section class="cartao">
       <h2>Previsão</h2>
       <p class="msg">Parte do saldo do banco em ${formatData(p.data_saldo!)} e soma os Guardar/Resgate previstos
-        e o rendimento (${formatTaxa(p.taxa_mensal)} ao mês). A cada leitura nova do banco, a previsão recomeça
+        e o rendimento (${Number(p.percentual_cdi ?? 0) > 0 && p.cdi_data != null ? descreverTaxa(p) : semRendimento(p)}).
+        Para os dias à frente vale o último CDI publicado. A cada leitura nova do banco, a previsão recomeça
         do saldo real.</p>
       <ul class="lista-resumida">${previsao.map((m) => `
         <li>

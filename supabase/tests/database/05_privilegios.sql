@@ -45,7 +45,7 @@ select is(
 select is(
   (select string_agg(relname, ', ') from objetos
    where relkind = 'r'
-     and relname not in ('transacoes_bancarias', 'contas_pluggy', 'conexoes_pluggy', 'historico_saldos')
+     and relname not in ('transacoes_bancarias', 'contas_pluggy', 'conexoes_pluggy', 'historico_saldos', 'cdi_diario')
      and not (has_table_privilege('authenticated', oid, 'SELECT')
       and has_table_privilege('authenticated', oid, 'INSERT')
       and has_table_privilege('authenticated', oid, 'UPDATE')
@@ -55,7 +55,7 @@ select is(
 -- Tabelas da integracao bancaria: o app so le; escreve por RPC (14.11).
 select is(
   (select string_agg(relname, ', ') from objetos
-   where relname in ('transacoes_bancarias', 'contas_pluggy', 'conexoes_pluggy', 'historico_saldos')
+   where relname in ('transacoes_bancarias', 'contas_pluggy', 'conexoes_pluggy', 'historico_saldos', 'cdi_diario')
      and (has_table_privilege('authenticated', oid, 'INSERT')
        or has_table_privilege('authenticated', oid, 'UPDATE')
        or has_table_privilege('authenticated', oid, 'DELETE'))),
