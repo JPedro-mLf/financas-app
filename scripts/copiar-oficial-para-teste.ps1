@@ -77,7 +77,13 @@ Invoke-Supabase 'Dumped|rror' @('--workdir', $oficial, 'db', 'dump', '--linked',
 $sql = [IO.File]::ReadAllText($dump)
 if ($sql -notmatch 'INSERT INTO "auth"\."users"') { throw 'Dump do oficial sem o usuario; abortado antes de apagar o teste.' }
 $sql = $sql -replace "(?m)^SELECT pg_catalog\.setval\('""auth""\.""refresh_tokens_id_seq""'.*$", '' -replace "(?m)^\\(un)?restrict .*$", ''
-[IO.File]::WriteAllText($restaurar, "begin;`ndelete from auth.users;`n" + $sql + "`ncommit;`n", (New-Object Text.UTF8Encoding $false))
+# Colunas que o repositorio ja tirou mas o oficial ainda pode ter (mudanca
+# so no teste): existem durante a restauracao e saem logo depois. Depois de
+# publicada no oficial, a coluna nao vem no dump e o par nao faz nada.
+#   config.taxa_poupanca: trocada por config.percentual_cdi (14.46).
+$compat = "alter table public.config add column if not exists taxa_poupanca numeric;`n"
+$compatFim = "alter table public.config drop column if exists taxa_poupanca;`n"
+[IO.File]::WriteAllText($restaurar, "begin;`n" + $compat + "delete from auth.users;`n" + $sql + "`n" + $compatFim + "commit;`n", (New-Object Text.UTF8Encoding $false))
 
 Write-Host '3/4 Reset do projeto de testes (migrations do repositorio)...'
 Invoke-Supabase 'Target|rror|Reset' @('--workdir', $repo, 'db', 'reset', "--remote=$refTeste", '--no-seed', '--yes')

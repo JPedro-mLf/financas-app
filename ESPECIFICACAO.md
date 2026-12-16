@@ -32,6 +32,7 @@ pg_cron (08:30 e 21:30) ──▶ pg_net ──▶ Edge Function pluggy-sync
                         PWA (Vite/TS) no GitHub Pages ── login com senha + TOTP
                                           ▲
                         Web Push (VAPID) ─┘  aviso de "itens para revisar"
+Banco Central (API pública SGS, CDI diário) ──▶ pluggy-sync ──▶ cdi_diario (14.46)
 GitHub Actions: deploy do app, keepalive diário (o plano Free pausa sem uso),
 disparo manual da sincronização.
 ```
@@ -55,6 +56,7 @@ Princípios que valem para todo app derivado:
 | Supabase (conta própria da pessoa) | banco, Auth, Edge Function, pg_cron, Vault | Plano Free: 2 projetos ativos por conta e pausa após 1 semana sem uso. Com projeto de testes, a pessoa usa os 2 da conta dela |
 | Pluggy: Dashboard + Meu Pluggy (conta própria) | ler contas, saldos e transações | Meu Pluggy: mesmo titular, até 5 conexões, uso não comercial; autorização vence em 1 ano |
 | Aplicativo autenticador (TOTP) no celular | segundo fator do login | obrigatório: sem fator verificado o app não entra |
+| Banco Central: API pública SGS (`api.bcb.gov.br`, série 12) | CDI de cada dia útil, para o rendimento da poupança (14.46) | sem conta nem credencial; a sincronização só lê; nenhum dado da pessoa vai na requisição |
 | Máquina de quem administra | Node 20+, Supabase CLI (`npx supabase`), Docker Desktop | Docker é exigido pelo `db dump` (backups) |
 
 ### 0.3 Credenciais, IDs e configurações
@@ -196,10 +198,10 @@ pessoa antes de rodar as migrations no projeto dela:
 - **Conta poupança** — a migration `20261211000001` marca a poupança pelo
   nome do banco (`Bradesco`, decisão deste dono) e só aceita uma por pessoa.
   Num projeto novo a marcação não acha nada (a migration roda antes da
-  primeira sincronização): marque `contas_pluggy.eh_poupanca` à mão depois da
-  primeira carga, ou crie a escolha na Configuração (pendência em 0.6). Quem
-  guarda em CDB, Tesouro ou "cofrinho" usa outro tipo de conta e outro
-  rendimento.
+  primeira sincronização): depois da primeira sincronização, cada pessoa
+  escolhe em Configuração › Poupança uma conta poupança ou um
+  cofrinho/caixinha (investimento, 14.47). Cofrinho atrelado ao CDI usa a
+  taxa informada pelo banco.
 - **Padrões de texto dos bancos** — pagamento de fatura, crédito de fatura
   parcelada, pares que se anulam, Pix no crédito, juros/tarifas, rendimento da
   poupança: reconhecidos por textos dos bancos deste dono (Nubank, PicPay,
@@ -228,7 +230,6 @@ pessoa antes de rodar as migrations no projeto dela:
   do Supabase não cadastra fator. Hoje é preciso cadastrar por fora (pequeno
   script com `supabase-js`: login, `auth.mfa.enroll`, `challengeAndVerify`).
   Para os apps novos, vale permitir o cadastro na tela de login.
-- **Escolher a conta poupança na Configuração** (hoje é por migration/SQL).
 - **Banner de saúde da sincronização**, **regras de categoria** e
   **conexões** na Configuração, e **"Criar parcelamento" a partir de uma
   transação**: previstos em 14.11/14.20, não implementados.
@@ -380,8 +381,8 @@ precisam ser revistos (ou virar configuração) para outra pessoa:
 | Vencimento sempre no mês seguinte ao fechamento | `fatura_vence()` (premissa da seção 5) | **Fixa.** Um único fechamento/vencimento para todos os cartões |
 | Fechamento 27 e vencimento 3 | padrão da tabela `config` e da tela de Configuração | Editável; os padrões são deste usuário (exemplo, não regra) |
 | Taxa do cheque especial (8,965% a.m.) | padrão de `config.taxa_cheque_especial` e da tela | Editável; o padrão é do banco deste usuário |
-| Taxa da poupança (0,5% a.m.) | `config.taxa_poupanca` (14.44) | Editável; regra geral da caderneta |
-| Qual conta é a poupança | `contas_pluggy.eh_poupanca`, marcada por migration pelo nome do banco (14.43) | **Fixa na migration**; sem tela |
+| Rendimento da poupança em % do CDI (padrão 100) | `config.percentual_cdi` (14.46) | Editável; cada pessoa informa o da sua conta (ex.: 115% do CDI) |
+| Qual conta é a poupança | `contas_pluggy.eh_poupanca`: conta poupança ou cofrinho (investimento) (14.43, 14.47) | Editável em Configuração › Poupança (`escolher_poupanca`) |
 | Salário: ciclo de `data + 5 dias`, tolerâncias de 10% (automático) e 40% (sugestão) | motor (14.23) | **Fixas** |
 | Depósito em dinheiro é sempre receita | motor (14.36) | **Decisão pessoal fixa** |
 | Transferência do próprio CPF sem par ignorada depois de 3 dias | motor (14.37) | **Fixa** |
@@ -606,12 +607,14 @@ saldos (
 > mudou depois:
 >
 > - **Colunas novas:** `config.taxa_cheque_especial` (seção 7) e
->   `config.taxa_poupanca` (14.44); `saldos.data_apuracao` (seção 7, "Saldo de
+>   `config.percentual_cdi` (14.46, substituiu `config.taxa_poupanca` de 14.44);
+  tabela `cdi_diario` (14.46); `saldos.data_apuracao` (seção 7, "Saldo de
 >   hoje"); `recorrentes.nome_banco` (14.21); `categorias.papel`
 >   (`guardar_poupanca`/`resgate_poupanca`, 14.43); `descontos_folha.categoria_id`
 >   (14.23); `avulsos.transacao_banco_id` (14.19).
 > - **Tabelas novas:** `transacoes_bancarias`, `contas_pluggy` (com
->   `eh_poupanca`), `conexoes_pluggy`, `regras_categoria` (14.19);
+>   `eh_poupanca`; tipo `INVESTMENT` com `taxa`, `indexador`, `situacao` e
+>   `vencimento`, 14.47), `conexoes_pluggy`, `regras_categoria` (14.19);
 >   `inscricoes_push` (14.39, 14.42); `historico_saldos` (14.43); e
 >   `privado.testes_push`, fora da API (14.42).
 > - Os padrões de `config` (27, 3, taxa do cheque especial) são os deste
@@ -697,7 +700,7 @@ em aberto; o design abaixo é o que foi construído e testado):
 > | `v_saude_conexoes` | 14.9, 14.19 | Não (banner pendente, 14.9) |
 > | `v_parcelamentos_cadastro`, `v_recorrentes_cadastro` | 14.40 | Sim (Parcelas, Configuração) |
 > | `v_saldo_real` | 14.43 | Sim (Resumo) |
-> | `v_poupanca`, `v_poupanca_projecao`, `v_movimentos_poupanca`, `v_extrato_poupanca` | 14.43, 14.44 | Sim (Poupança) |
+> | `v_poupanca`, `v_poupanca_projecao`, `v_movimentos_poupanca`, `v_extrato_poupanca` | 14.43, 14.44, 14.46, 14.47 | Sim (Poupança) |
 
 Decisões de design tomadas na implementação:
 
@@ -886,11 +889,11 @@ PWA instalável na tela inicial. Prioridade absoluta: **velocidade de lançament
 > **Estado atual (dez/2026).** A barra de abas é **Lançar, Parcelas, Ciclo,
 > Extrato, Revisar, Resumo e Poupança** (`app/src/main.ts`). A Configuração saiu
 > da barra e virou a engrenagem no topo de todas as telas (14.40). Ela edita os
-> parâmetros do ciclo, as taxas do cheque especial e da poupança, descontos em
+> parâmetros do ciclo, a taxa do cheque especial, o % do CDI da poupança, descontos em
 > folha, "Saldo de hoje", valores fixos (`recorrentes`, 14.40), notificações e
 > aparelhos (14.39, 14.42) e "Instalar o app" (14.38). Parcelas lista, cria,
 > edita e exclui parcelamentos (14.40). Revisar: 14.20, 14.34. Poupança: 14.43,
-> 14.44.
+> 14.44, 14.46.
 
 As telas Ciclo, Extrato e Resumo mostram, abaixo do título, o **intervalo de
 datas do ciclo** em exibição (ex.: "28/08/2026 a 28/09/2026"), vindo de
@@ -1310,6 +1313,7 @@ GitHub Actions (cron) ──▶ Edge Function pluggy-sync
 > pg_cron (08:30 e 21:30 de Brasília) ──▶ privado.disparar_sincronizacao()
 >    ──▶ pg_net (POST com x-sync-secret lido do Vault) ──▶ Edge Function pluggy-sync
 >        POST /auth · GET /items/{id} · GET /accounts · GET /v2/transactions (14 dias)
+>        · GET /investments · GET /investments/{id}/transactions (só a poupança, 14.47)
 >        ──▶ whitelist de campos (R3) ──▶ transacoes_bancarias, contas_pluggy,
 >            conexoes_pluggy, historico_saldos
 >        ──▶ casar_transacoes_bancarias(uid)  [SQL]
@@ -2531,7 +2535,8 @@ Migration `20261204000001`. Aplicada no v2.
 - **Resumo:** sai o quadro laranja de "saldo negativo previsto" (repetia o
   horizonte e custava uma segunda leitura da previsão, ~1,1 s; `v_alertas`
   continua no banco). Sai o texto de juros abaixo do saldo acumulado (já aparece
-  no horizonte). O ranking mostra 8 categorias antes de "Outras". A previsão é
+  no horizonte). O ranking mostra 8 categorias antes de "Outras" (desde 14.48:
+  todas as categorias com gasto no mês). A previsão é
   lida em paralelo com o mês.
 - Ainda ~1,1 s: `v_previsao` e `v_saldo_acumulado` (aceitável por ora).
 
@@ -2696,7 +2701,7 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
   transações ligadas a ele.
 - **Valores fixos na Configuração [decidido].** Salário, descontos de folha
   (ex.: vale), assinaturas e contas (`recorrentes`): editar valor, descrição, categoria e dia; criar novo;
-  encerrar; retomar.
+  encerrar; retomar. (Desde 14.48: pausar/reativar, início e último mês editáveis.)
   - **Mudar o valor vale "a partir de" um mês** (`alterar_valor_recorrente`):
     os meses anteriores sem valor próprio ganham uma execução `previsto` com o
     valor antigo (exatamente o que a tela já mostrava), então histórico, Resumo
@@ -2857,9 +2862,8 @@ CLI no stderr e a contar `historico_saldos`).
   `SAVINGS_ACCOUNT` cujo `banco` (o rótulo de `PLUGGY_ITEMS`, 14.8) é o deste
   usuário. **Num projeto novo isso não funciona sozinho:** a migration roda
   antes da primeira sincronização (não há conta para marcar) e o nome do banco
-  é outro. Não há tela para escolher a conta: num app novo, marcar
-  `eh_poupanca` depois da primeira sincronização (ou criar a escolha na
-  Configuração) e decidir se uma poupança só basta.
+  é outro. Desde 14.47 a escolha é na Configuração (conta poupança ou
+  cofrinho/investimento); continua uma poupança só por pessoa.
 - **Categorias:** `categorias.papel` (`guardar_poupanca` = despesa,
   `resgate_poupanca` = receita), uma de cada por usuário: "Guardar na poupança" e
   "Resgate da poupança". O nome pode mudar; o papel não.
@@ -2968,6 +2972,10 @@ Ajuste depois da recópia de 12/12/2026 (dados reais após a sincronização de 
 
 ### 14.44 Rendimento da poupança (12/12/2026) [publicado no oficial em 13/12/2026]
 
+> Substituído por 14.46: a taxa fixa ao mês (`config.taxa_poupanca`,
+> `fator_poupanca`) deu lugar ao rendimento em % do CDI. O resto desta seção
+> (fotos, corte, previsão por ciclo) continua valendo.
+
 Pedido: campo na Configuração para a taxa de rendimento da poupança, e o saldo
 da poupança atualizado e previsto com base na leitura do banco e no cálculo
 com o rendimento, como o saldo acumulado do Resumo.
@@ -3075,3 +3083,162 @@ Correção (migration `20261213000001_duplicadas_pluggy`, função `pluggy-sync`
   duplicado restante depois; a fila de revisão caiu os mesmos 5 itens da
   simulação (o total absoluto era maior porque a simulação usou a cópia de
   testes, anterior às últimas sincronizações).
+
+### 14.46 Rendimento da poupança pelo CDI (15/12/2026) [publicado no oficial em 16/12/2026]
+
+Pedido: o rendimento da poupança deixa de ser uma porcentagem fixa ao mês e
+passa a ser calculado sobre o CDI, informado como % do CDI (ex.: 115% do CDI
+na conta que rende do Nubank).
+
+Construção (migration `20261215000001_poupanca_cdi`, função `pluggy-sync`):
+- `cdi_diario(data, taxa)`: CDI de cada dia útil como o Banco Central publica
+  (SGS série 12, % ao dia, ex. 0,050788). Dado público, igual para todos.
+  RLS e `exige_mfa`; o app só lê; grava só a sincronização (service_role /
+  dono do banco).
+- A `pluggy-sync` busca o CDI antes de ler os bancos: na primeira vez, 400
+  dias; depois, relê os últimos 7 dias (correções) até hoje. Período sem dia
+  útil volta 404 da API: nada novo. Valores validados (0 ≤ taxa < 1% ao dia).
+  Falhar aqui não impede a sincronização dos bancos; a resposta traz
+  `cdi.dias_lidos` ou `cdi.erro`. Nenhum dado da pessoa vai na requisição.
+- `config.percentual_cdi` (padrão 100, de 0 a 300) substitui
+  `config.taxa_poupanca`; `fator_poupanca` saiu.
+- `fator_cdi(pct, de, até)`: produto de (1 + CDI do dia × pct) nos dias úteis
+  de `de` (inclusive) até `até` (exclusive), como os bancos fazem: o CDI do dia
+  D entra no saldo de D+1, e só dia útil rende. Dia sem taxa publicada depois
+  da última (hoje, futuro da previsão): usa a última taxa, de segunda a sexta.
+  Aproximação assumida: feriado futuro conta como dia útil (um dia de
+  rendimento a mais); a leitura diária do banco corrige, pois toda previsão
+  parte da última foto. Sem nenhuma taxa na tabela: não rende.
+- `v_poupanca` e `v_poupanca_projecao`: mesma lógica de 14.44 com `fator_cdi`
+  no lugar da taxa fixa. Sai `taxa_mensal`; entram `percentual_cdi`,
+  `cdi_data` (último dia publicado), `cdi_anual` ((1 + taxa)^252 − 1) e
+  `cdi_mensal` (um doze avos do ano, composto), para conferir com o extrato.
+- Imposto de renda e IOF não entram: o saldo do banco costuma vir bruto, e a
+  poupança tradicional é isenta.
+- Configuração: "Rendimento da poupança (% do CDI)". Aba Poupança: "115% do
+  CDI · CDI 1,07% ao mês (13,65% ao ano) em <data>".
+- Aba Poupança: aviso em vermelho se o CDI tiver mais de 5 dias sem
+  atualização (a busca no Banco Central está falhando; a sincronização segue
+  respondendo 200 e a previsão usa a última taxa).
+- `copiar-oficial-para-teste.ps1`: enquanto o oficial ainda tiver
+  `config.taxa_poupanca`, a restauração cria a coluna antes e a apaga depois
+  (sem isso, o teste ficava zerado). Depois de publicado, o par não faz nada.
+- Revisão independente (3 revisores, cada achado conferido por outro agente):
+  confirmou só o problema do script de cópia; o aviso e o teste de feriado
+  vieram dos pontos menores.
+- Testes: 24_poupanca_rendimento reescrito (33), com a tabela de CDI trocada
+  dentro da transação (não depende da cotação real); 05 e 23 ajustados; 357
+  no total, todos passando no teste.
+
+### 14.47 Cofrinho (investimento) como poupança (16/12/2026) [publicado no oficial em 16/12/2026]
+
+O cofrinho/caixinha dos bancos digitais não é uma conta: a Pluggy o entrega em
+`GET /investments` (no Nubank, `FIXED_INCOME`/`CDB` da Nu Financeira, com a
+taxa em % do CDI; resposta da Pluggy confirmada no suporte em 24/10/2026). Até
+aqui a sincronização só lia contas, então o saldo do cofrinho não aparecia. No
+caso deste dono: um cofrinho do Nubank a % do CDI.
+
+- **Migration `20261216000001_cofrinho_investimentos`.** `contas_pluggy.tipo`
+  e `transacoes_bancarias.tipo_conta` aceitam `INVESTMENT`. Cada investimento
+  vira uma linha de `contas_pluggy`, com `taxa` (115 = 115% do indexador),
+  `indexador` (`CDI` só quando é % do CDI puro; CDI mais taxa fixa vira
+  `CDI+`), `situacao` (`ACTIVE`, `TOTAL_WITHDRAWAL`...) e `vencimento`. Sem
+  nome nem número do título. Fica fora do "Saldo de hoje" (`v_saldo_real` só
+  soma `BANK`).
+- **`escolher_poupanca(conta)`** (security definer, MFA): conta poupança
+  (`BANK`/`SAVINGS_ACCOUNT`) ou investimento do próprio usuário; `null` =
+  nenhuma. **Recusa a troca se a poupança atual ainda tem saldo** (última
+  foto > 0): uma conta poupança que deixa de ser a poupança vira conta comum e
+  entraria no "Saldo de hoje". Roda o motor em seguida. O que já foi contado da
+  poupança anterior fica como está, e as guardas de Desfazer/Confirmar
+  (`conta_como_poupanca`) passam a reconhecer o Guardar/Resgate pelo
+  lançamento gravado (conta poupança ou investimento numa categoria de
+  Guardar/Resgate), não só pela poupança marcada hoje.
+- **Sincronização:** `GET /investments?itemId` em cada banco grava saldo e foto
+  diária (`historico_saldos`) de cada investimento. Os movimentos
+  (`GET /investments/{id}/transactions`, janela de 14 dias) só são lidos do
+  investimento que é a poupança, e entram como transações dele: aplicação =
+  entrada (CREDIT), resgate/amortização = saída pelo **líquido** (o que chega
+  na conta corrente, depois de IR/IOF; sem `netAmount`, o bruto menos
+  `expenses`), rendimento e imposto ficam só no
+  cofrinho. Aplicação/resgate têm `transferencia_propria = true`. Assim o
+  motor de 14.43 vale igual: aplicação = Guardar, resgate = Resgate, o lado da
+  conta corrente (mesmo banco) vira `interna`. Falha na leitura de
+  investimentos não perde o que já foi lido das contas (resposta 207 com
+  `investimentos_erro`).
+- **Custo na Pluggy:** 1 chamada por banco + 1 para a poupança, por
+  sincronização (≈12 por dia, ≈370 por mês). O uso pessoal pelo MeuPluggy é
+  gratuito, sem cota mensal documentada (limites: 5 conexões, sem uso
+  comercial); o limite por minuto é de 360 chamadas por endpoint.
+- **Rendimento:** investimento com indexador `CDI` usa a taxa do banco
+  (`v_poupanca.percentual_do_banco`); conta poupança ou outro indexador usa
+  `config.percentual_cdi` (14.46). IR de um resgate aparece como diferença na
+  conferência (o saldo é bruto, o resgate conta pelo líquido).
+- **Configuração:** novo cartão "Poupança", com o seletor (conta poupança ou
+  investimento ainda com dinheiro, mais a poupança atual) e o % do CDI (saiu
+  do cartão "Ciclo"). Aba Poupança: "cofrinho do Nubank", "115% do CDI, taxa
+  do banco", "Movimentos no cofrinho", e aviso se o cofrinho escolhido foi
+  resgatado por inteiro (ou parou de vir) e o banco tem outro investimento
+  ativo (pode ser o mesmo cofrinho com outro título: os movimentos só são
+  lidos do escolhido). Revisar: rótulo "cofrinho".
+- **Ambiente de testes:** sem os segredos da Pluggy, a carga dos
+  investimentos foi feita por um script local que replica a sincronização
+  (mesmas regras e mesma chave de deduplicação), depois da cópia do oficial de
+  16/12/2026. Resultado: o cofrinho como poupança, com a taxa do banco; a
+  aplicação contou como Guardar e a saída da conta corrente virou `interna`.
+- **Publicar no oficial:** depois da migration e da função, uma sincronização
+  grava os investimentos; aí escolher o cofrinho em Configuração › Poupança e
+  sincronizar de novo (os movimentos só são lidos do investimento que já é a
+  poupança).
+- Revisão independente (3 revisores, cada achado conferido por outro agente):
+  confirmou (1) a troca jogando a poupança anterior com saldo no "Saldo de
+  hoje" e (2) as guardas de Desfazer/Confirmar presas à poupança de hoje,
+  ambos corrigidos; dos plausíveis, o resgate sem `netAmount`, o aviso de
+  cofrinho com outro título e o teste de isolamento entre usuários foram
+  tratados. Refutado: `fixedAnnualRate = 0` (o Nubank manda nulo).
+- Limitação conhecida: uma poupança só. Se o banco registrar cada aplicação
+  como um título novo enquanto o anterior ainda tem saldo, só o escolhido é
+  acompanhado (a confirmar na próxima aplicação real).
+- Testes: `26_cofrinho_poupanca` (31); 388 no total, todos passando no teste,
+  com a migration aplicada do zero (cópia do oficial de 16/12/2026).
+
+### 14.48 Resumo mais limpo e valores fixos com pausa e período (16/12/2026) [publicado no oficial em 16/12/2026]
+
+- **Resumo:** saem o texto "O saldo de cada banco é o da última atualização
+  dele..." (explicação de funcionamento) e a linha "Poupança neste mês" (a aba
+  Poupança já mostra). "Gastos por categoria" mostra **todas** as categorias
+  com gasto no mês (antes, as 8 maiores e "Outras"); as 8 maiores levam as cores
+  da paleta, as demais ficam em cinza (a paleta não cicla). Guardar/Resgate
+  continuam fora do ranking.
+- **Pausar em vez de desativar [decidido pelo usuário].** Até aqui
+  `recorrentes.ativo = false` (só pelo banco) tirava o valor fixo de todos os
+  meses, inclusive dos já pagos. Agora (`20261216000002_valores_fixos_pausar`):
+  - `v_recorrentes_ciclo` mostra o inativo só nos meses com execução que não
+    seja `previsto` (pago, pendente, cancelado): sai da previsão e do motor, o
+    histórico fica. Um `previsto` gravado (valor antigo guardado por
+    `alterar_valor_recorrente`) não segura o pausado na previsão.
+  - `recorrentes.pausado_em` (mês da pausa) e `pausar_recorrente(id, ativo)`.
+    Reativar: os meses pausados sem registro (ou só com `previsto` gravado, sem
+    transação do banco) viram `cancelado` (não voltam como previstos); do mês
+    atual em diante volta a prever. Pausados antes desta
+    mudança contam desde o mês seguinte ao último pago.
+  - Os 5 inativos que já existiam voltaram com seus 20 pagamentos antigos aos
+    meses passados (mai/2025 a nov/2026). Nenhum estava ligado a transação do
+    banco nem depois do último saldo registrado: saldo real × esperado e
+    previsão não mudaram (conferido com a cópia do oficial).
+- **Início e último mês editáveis** na Configuração:
+  `alterar_inicio_recorrente(id, mês)` recusa começar depois de um mês já pago
+  ou ligado ao banco; `alterar_fim_recorrente(id, primeiro mês sem ele)` usa as
+  regras de `encerrar_recorrente`, e `null` tira o fim. Reabrir um encerrado
+  até o mês atual ou depois (ou sem fim) marca como `cancelado` os meses entre
+  o fim antigo e o mês atual; estender o fim só no passado deixa esses meses
+  como previstos, igual ao início. A tela confere tudo antes de gravar e, se o
+  início novo passa do fim atual, grava o fim primeiro. Na tela,
+  "Começa em" e "Último mês (vazio = sem data para acabar)" substituem
+  "Encerrar" e "Tirar o fim".
+- **Tela:** ativos (Entradas/Saídas), "Pausados" e "Encerrados"; cada item tem
+  Editar e Pausar/Reativar (com confirmação).
+- Testes: `27_valores_fixos_pausar` (31); 419 no total, todos passando no
+  teste. Revisão em dois eixos (banco e app) com verificação: corrigidos os 7
+  achados confirmados (previsto gravado em pausado, ordem e conferência do
+  formulário, extensão do fim no passado, teste da guarda do mês pago).

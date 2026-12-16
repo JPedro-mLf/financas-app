@@ -16,7 +16,19 @@ type Config = {
   dia_vencimento: number;
   horizonte_meses: number;
   taxa_cheque_especial: number;
-  taxa_poupanca: number;
+  percentual_cdi: number;
+};
+// Conta que pode ser a poupanca (14.47): conta poupanca ou investimento.
+type ContaPoupanca = {
+  conta_pluggy_id: string;
+  banco: string;
+  tipo: 'BANK' | 'INVESTMENT';
+  subtipo: string | null;
+  saldo: number | null;
+  taxa: number | null;
+  indexador: string | null;
+  situacao: string | null;
+  eh_poupanca: boolean;
 };
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa'; ativa: boolean };
 type Desconto = { id: string; descricao: string; percentual: number | null; valor_fixo: number | null };
@@ -33,13 +45,17 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
 
   const { data: cicloAtual } = await supabase.rpc('ciclo', { d: todayISO() });
 
-  const [userRes, configRes, categoriasRes, descontosRes, factorsRes, saldoRes] = await Promise.all([
+  const [userRes, configRes, categoriasRes, descontosRes, factorsRes, saldoRes, contasRes] = await Promise.all([
     supabase.auth.getUser(),
     supabase.from('config').select('*').maybeSingle(),
     supabase.from('categorias').select('id, nome, tipo, ativa').order('nome'),
     supabase.from('descontos_folha').select('id, descricao, percentual, valor_fixo').order('descricao'),
     supabase.auth.mfa.listFactors(),
     supabase.from('v_ancora_saldo').select('ciclo, data_apuracao, valor_apurado, pendente, saldo_fim_ciclo').maybeSingle(),
+    supabase.from('contas_pluggy')
+      .select('conta_pluggy_id, banco, tipo, subtipo, saldo, taxa, indexador, situacao, eh_poupanca')
+      .in('tipo', ['BANK', 'INVESTMENT'])
+      .order('banco'),
   ]);
 
   const userId = userRes.data.user?.id;
@@ -48,6 +64,14 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
   const descontos = (descontosRes.data ?? []) as Desconto[];
   const mfaAtivo = (factorsRes.data?.totp ?? []).some((f) => f.status === 'verified');
   const ancora = saldoRes.data as Ancora | null;
+  // Conta poupanca ou investimento ainda com dinheiro (o resgatado por inteiro
+  // so aparece se ja for a poupanca).
+  const contasPoupanca = ((contasRes.data ?? []) as ContaPoupanca[]).filter(
+    (c) => c.eh_poupanca
+      || (c.tipo === 'BANK' && c.subtipo === 'SAVINGS_ACCOUNT')
+      || (c.tipo === 'INVESTMENT' && c.situacao !== 'TOTAL_WITHDRAWAL'),
+  );
+  const poupancaAtual = contasPoupanca.find((c) => c.eh_poupanca)?.conta_pluggy_id ?? '';
 
   page.innerHTML = `
     <h1>Configuração</h1>
@@ -74,15 +98,34 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
             value="${Number(((config?.taxa_cheque_especial ?? 0.08965) * 100).toFixed(3))}" required>
         </label>
         <p class="msg">Cobrado na previsão sobre o saldo acumulado que terminar um mês negativo.</p>
-        <label>Rendimento da poupança (% ao mês)
-          <input type="number" name="taxa_poupanca" min="0" max="10" step="0.001" inputmode="decimal"
-            value="${Number(((config?.taxa_poupanca ?? 0.005) * 100).toFixed(3))}" required>
-        </label>
-        <p class="msg">Usado na aba Poupança: o saldo esperado e a previsão de cada mês somam esse rendimento.
-          A regra da poupança é 0,5% ao mês mais a TR (quando a Selic passa de 8,5% ao ano); confira o valor
-          no extrato do seu banco.</p>
         <button type="submit">Salvar</button>
         <p class="msg" id="msg-config" hidden></p>
+      </form>
+    </section>
+
+    <section class="cartao">
+      <h2>Poupança</h2>
+      <form id="form-poupanca" class="form">
+        <label>Onde fica a sua poupança
+          <select name="poupanca">
+            <option value="">Nenhuma</option>
+            ${contasPoupanca.map((c) => `<option value="${esc(c.conta_pluggy_id)}" ${c.eh_poupanca ? 'selected' : ''}>${esc(rotuloContaPoupanca(c))}</option>`).join('')}
+          </select>
+        </label>
+        <p class="msg">Uma conta poupança ou um cofrinho/caixinha (investimento) dos bancos conectados. O que
+          entra nela conta como "Guardar na poupança" e o que sai como "Resgate da poupança"; o saldo dela
+          fica fora do saldo de hoje e aparece na aba Poupança. Ao trocar, o que já foi contado fica como está;
+          os movimentos de um cofrinho chegam na próxima sincronização (últimos 14 dias).</p>
+        <label>Rendimento (% do CDI)
+          <input type="number" name="percentual_cdi" min="0" max="300" step="0.01" inputmode="decimal"
+            value="${Number(config?.percentual_cdi ?? 100)}" required>
+        </label>
+        <p class="msg">Cofrinho atrelado ao CDI usa a taxa informada pelo banco (por exemplo, 115% do CDI) e
+          ignora este campo. Para a conta poupança ou investimento sem essa taxa, vale o número daqui: 100 para
+          100% do CDI, 115 para 115%. O CDI de cada dia vem do Banco Central na sincronização; o saldo esperado e
+          a previsão da aba Poupança somam esse rendimento (só em dia útil, sem imposto de renda).</p>
+        <button type="submit">Salvar</button>
+        <p class="msg" id="msg-poupanca" hidden></p>
       </form>
     </section>
 
@@ -160,6 +203,7 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
   `;
 
   wireConfigForm(page, userId);
+  wirePoupancaForm(page, userId, poupancaAtual);
   wireCategoriaForm(page);
   wireDescontoForm(page);
   wireSaldoForm(page, userId, cicloAtual);
@@ -337,12 +381,61 @@ function wireConfigForm(page: HTMLElement, userId: string | undefined): void {
       horizonte_meses: Number(dados.get('horizonte_meses')),
       // A tela fala em %; o banco guarda a fracao (8,965% -> 0.08965).
       taxa_cheque_especial: Number((Number(dados.get('taxa_cheque_especial')) / 100).toFixed(5)),
-      taxa_poupanca: Number((Number(dados.get('taxa_poupanca')) / 100).toFixed(5)),
     });
 
     msg.hidden = false;
     msg.textContent = error ? `Erro: ${error.message}` : 'Salvo.';
     msg.className = error ? 'msg erro' : 'msg sucesso';
+  });
+}
+
+const NOME_INVESTIMENTO: Record<string, string> = {
+  CDB: 'cofrinho/CDB', RDB: 'cofrinho/RDB', LCI: 'LCI', LCA: 'LCA', TREASURY: 'Tesouro',
+};
+
+function rotuloContaPoupanca(c: ContaPoupanca): string {
+  const tipo = c.tipo === 'BANK'
+    ? 'conta poupança'
+    : NOME_INVESTIMENTO[c.subtipo ?? ''] ?? `investimento ${(c.subtipo ?? '').toLowerCase()}`.trim();
+  const taxa = c.tipo === 'INVESTMENT' && c.indexador === 'CDI' && c.taxa != null
+    ? ` · ${c.taxa.toLocaleString('pt-BR')}% do CDI` : '';
+  const saldo = c.saldo != null ? ` · ${formatBRL(c.saldo)}` : '';
+  return `${c.banco} · ${tipo}${taxa}${saldo}`;
+}
+
+// 14.47: troca a poupanca (escolher_poupanca, que roda o motor de novo) e
+// grava o % do CDI usado quando o banco nao informa a taxa.
+function wirePoupancaForm(page: HTMLElement, userId: string | undefined, atual: string): void {
+  const form = page.querySelector<HTMLFormElement>('#form-poupanca')!;
+  const msg = page.querySelector<HTMLParagraphElement>('#msg-poupanca')!;
+  let escolhida = atual;
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const botao = form.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+    const dados = new FormData(form);
+    const nova = String(dados.get('poupanca') ?? '');
+    botao.disabled = true;
+    try {
+      if (nova !== escolhida) {
+        const { error } = await supabase.rpc('escolher_poupanca', { p_conta: nova || null });
+        if (error) throw error;
+        escolhida = nova;
+      }
+      const { error } = await supabase.from('config').upsert({
+        user_id: userId,
+        percentual_cdi: Number(Number(dados.get('percentual_cdi')).toFixed(2)),
+      });
+      if (error) throw error;
+      msg.textContent = 'Salvo.';
+      msg.className = 'msg sucesso';
+    } catch (x) {
+      msg.textContent = `Erro: ${(x as Error).message}`;
+      msg.className = 'msg erro';
+    } finally {
+      msg.hidden = false;
+      botao.disabled = false;
+    }
   });
 }
 
