@@ -14,6 +14,9 @@
 //     nomes) e DESCARTADO; so o booleano `transferencia_propria` sobrevive.
 //   - Logs e resposta: so contagens. Nunca descricoes, valores ou documentos.
 //   - Saldo: so o numero de cada conta, numa foto por dia (historico_saldos, 14.43).
+//   - Investimentos (14.47): saldo, taxa, indexador, situacao e vencimento de
+//     cada um (sem nome nem numero do titulo); movimentos so do investimento
+//     escolhido como poupanca.
 //   - CDI: so le a API publica do Banco Central (cdi_diario, 14.46); nada do
 //     usuario vai na requisicao.
 //   - Escreve direto no Postgres (SUPABASE_DB_URL, injetada pelo runtime), sem
@@ -109,6 +112,74 @@ function parcelaDoTexto(descricao: string): { numero: number; total: number } | 
   const numero = Number(m[1]);
   const total = Number(m[2]);
   return total >= 2 && total <= 48 && numero >= 1 && numero <= total ? { numero, total } : null;
+}
+
+// Movimento de investimento (GET /investments/{id}/transactions, 14.47) no
+// formato de uma transacao de conta, do ponto de vista do investimento:
+// aplicacao entra (CREDIT), resgate sai (DEBIT). Resgate/amortizacao valem o
+// liquido (o que chega na conta corrente, depois de IR/IOF; sem netAmount, o
+// bruto menos `expenses`), para parear com o
+// lado da conta corrente. Aplicacao, resgate e amortizacao sao dinheiro seu
+// indo e vindo (transferencia propria); rendimento e imposto ficam so no
+// investimento (o motor os ignora pelo tipo de operacao).
+type MovimentoInvestimento = {
+  id: string;
+  type: string;
+  movementType?: string | null;
+  amount?: number | null;
+  netAmount?: number | null;
+  expenses?: Record<string, unknown> | null;
+  date: string;
+  description?: string | null;
+};
+type TransacaoGravavel = TransacaoPluggy & { propria?: boolean | null };
+
+const ROTULO_INVESTIMENTO: Record<string, string> = {
+  BUY: 'Aplicação', SELL: 'Resgate', AMORTIZATION: 'Amortização',
+  INTEREST: 'Rendimento', TAX: 'Imposto (IR/IOF)', TRANSFER: 'Transferência',
+};
+const OPERACAO_INVESTIMENTO: Record<string, string> = {
+  BUY: 'APLICACAO', SELL: 'RESGATE_APLIC_FINANCEIRA', AMORTIZATION: 'RESGATE_APLIC_FINANCEIRA',
+  INTEREST: 'RENDIMENTO_APLIC_FINANCEIRA', TAX: 'TARIFA',
+};
+
+// Resgate sem netAmount (a Pluggy permite nulo): bruto menos os impostos e
+// tarifas informados em `expenses` (iofProvision e so provisao: fica de fora).
+function liquidoDoResgate(m: MovimentoInvestimento): number | null | undefined {
+  if (typeof m.netAmount === 'number') return m.netAmount;
+  if (typeof m.amount !== 'number') return m.amount;
+  const despesas = Object.entries(m.expenses ?? {})
+    .filter(([k, v]) => k !== 'iofProvision' && typeof v === 'number' && Number.isFinite(v) && v > 0)
+    .reduce((s, [, v]) => s + (v as number), 0);
+  return Math.round((m.amount - despesas) * 100) / 100;
+}
+
+function movimentoComoTransacao(m: MovimentoInvestimento): TransacaoGravavel | null {
+  const liquido = m.type === 'SELL' || m.type === 'AMORTIZATION';
+  const valor = liquido ? liquidoDoResgate(m) : m.amount;
+  // TRANSFER pode vir sem valor (portabilidade): nao ha o que contar.
+  if (typeof valor !== 'number' || !Number.isFinite(valor) || valor === 0) return null;
+  const entra = (m.movementType ?? (m.type === 'BUY' ? 'CREDIT' : 'DEBIT')) === 'CREDIT';
+  return {
+    id: m.id,
+    description: m.description?.trim() || ROTULO_INVESTIMENTO[m.type] || 'Movimento do investimento',
+    amount: Math.abs(valor),
+    date: m.date,
+    type: entra ? 'CREDIT' : 'DEBIT',
+    operationType: OPERACAO_INVESTIMENTO[m.type] ?? null,
+    propria: ['BUY', 'SELL', 'AMORTIZATION'].includes(m.type) ? true : null,
+  };
+}
+
+// Taxa do investimento (14.47): % do CDI puro vira indexador 'CDI'; CDI mais
+// taxa fixa ('CDI+') e outros indexadores ficam como vieram (o app usa a taxa
+// da Configuracao).
+function taxaDoInvestimento(v: { rate?: unknown; rateType?: unknown; fixedAnnualRate?: unknown }) {
+  const taxa = typeof v.rate === 'number' && Number.isFinite(v.rate) && v.rate >= 0 && v.rate < 100000
+    ? Math.round(v.rate * 100) / 100 : null;
+  const tipo = typeof v.rateType === 'string' ? v.rateType.slice(0, 20) : null;
+  const indexador = tipo === 'CDI' && v.fixedAnnualRate != null ? 'CDI+' : tipo;
+  return { taxa, indexador };
 }
 
 // CDI de cada dia util (ESPECIFICACAO.md 14.46): API publica do Banco Central,
@@ -249,6 +320,116 @@ Deno.serve(async (req) => {
     if (!auth.ok) throw new Error(`POST /auth -> ${auth.status}`);
     const apiKey = (await auth.json()).apiKey as string;
 
+    // Grava as transacoes lidas de uma conta (ou do investimento poupanca, 14.47)
+    // e marca as que sumiram da janela relida. Devolve so contagens.
+    async function gravarTransacoes(conta: { id: string; type: string }, ts: TransacaoGravavel[]) {
+      // Chave de deduplicacao (14.17): providerId nao vem pelo MeuPluggy e
+      // o id da Pluggy muda em delete+recreate. Hash do conteudo + ordinal
+      // entre identicas (duas compras iguais no mesmo dia sao legitimas).
+      const linhas = [];
+      const grupos = new Map<string, TransacaoGravavel[]>();
+      for (const t of ts) {
+        const valor = Math.abs(t.amountInAccountCurrency ?? t.amount);
+        const base = await sha256(`${conta.id}|${t.date.slice(0, 10)}|${valor.toFixed(2)}|${t.description}`);
+        grupos.set(base, [...(grupos.get(base) ?? []), t]);
+      }
+      for (const [base, grupo] of grupos) {
+        grupo.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
+        grupo.forEach((t, i) => {
+          const valor = Math.abs(t.amountInAccountCurrency ?? t.amount);
+          const sentido = t.type === 'CREDIT' ? 'receita' : 'despesa';
+          // Documento do outro lado da transferencia: comparado e DESCARTADO.
+          const docOutroLado = soDigitos(
+            sentido === 'despesa'
+              ? t.paymentData?.receiver?.documentNumber?.value
+              : t.paymentData?.payer?.documentNumber?.value,
+          );
+          const cc = t.creditCardMetadata;
+          // Parcela escrita so no texto ("SERGIO S 6/10"); mesma regra de
+          // parcela_do_texto() no banco.
+          const parcelaTexto = conta.type === 'CREDIT' && !cc?.totalInstallments
+            ? parcelaDoTexto(t.description) : null;
+          linhas.push({
+            user_id: uid,
+            pluggy_id: t.id,
+            chave_dedupe: `${base}#${i}`,
+            conta_pluggy_id: conta.id,
+            tipo_conta: conta.type,
+            data: t.date.slice(0, 10),
+            valor: valor.toFixed(2),
+            sentido,
+            descricao: t.description,
+            tipo_operacao: t.operationType ?? null,
+            meio_inferido: meioInferido(conta.type, t),
+            status_pluggy: t.status ?? null,
+            bill_id: cc?.billId ?? null,
+            fatura_prevista: cc?.billForecastDate ?? null,
+            parcela_numero: cc?.installmentNumber ?? parcelaTexto?.numero ?? null,
+            parcela_total: cc?.totalInstallments ?? parcelaTexto?.total ?? null,
+            data_compra_original: cc?.purchaseDate ? cc.purchaseDate.slice(0, 10) : null,
+            tipo_pagamento: cc?.paymentType ?? null,
+            // 3 estados (14.21): true = para si; false = terceiro
+            // identificado (Pix conta na hora); null = desconhecido (sem
+            // OWNER_CPF ou sem documento) -- continua fora do saldo.
+            // Movimento de investimento: definido pelo tipo (14.47).
+            transferencia_propria: t.propria !== undefined
+              ? t.propria
+              : cpf.length === 11 && docOutroLado ? docOutroLado === cpf : null,
+          });
+        });
+      }
+
+      const chaves = linhas.map((l) => l.chave_dedupe);
+      const ids = linhas.map((l) => l.pluggy_id);
+      const jaExistem = chaves.length
+        ? (await sql`select count(*)::int as n from transacoes_bancarias
+                     where user_id = ${uid} and chave_dedupe = any(${chaves})`)[0].n
+        : 0;
+      const novas = linhas.length - jaExistem;
+      if (simular || linhas.length === 0) return { novas, existentes: jaExistem, removidas: 0 };
+
+      await sql`
+        insert into transacoes_bancarias ${sql(linhas)}
+        on conflict (user_id, chave_dedupe) do update
+          set pluggy_id = excluded.pluggy_id,
+              status_pluggy = excluded.status_pluggy,
+              bill_id = excluded.bill_id,
+              fatura_prevista = excluded.fatura_prevista,
+              tipo_pagamento = excluded.tipo_pagamento,
+              parcela_numero = excluded.parcela_numero,
+              parcela_total = excluded.parcela_total,
+              -- Documento ja visto nao se perde quando o banco reenvia a
+              -- transacao sem ele (14.45).
+              transferencia_propria = coalesce(excluded.transferencia_propria,
+                                               transacoes_bancarias.transferencia_propria),
+              removida_em = null,
+              estado = case when transacoes_bancarias.estado = 'removida'
+                            then 'para_revisar'::estado_banco else transacoes_bancarias.estado end,
+              atualizada_em = now()`;
+
+      // Sumiu do banco dentro da janela relida: removida (14.5). Lista
+      // vazia NAO conta -- e o sintoma de consentimento vencido (14.9) e
+      // apagaria o historico. Vinculadas/confirmadas so recebem o aviso.
+      const r = await sql`
+        update transacoes_bancarias
+           set estado = case when estado in ('para_revisar', 'ignorada')
+                             then 'removida'::estado_banco else estado end,
+               removida_em = now(), atualizada_em = now()
+         where user_id = ${uid} and conta_pluggy_id = ${conta.id}
+           and data >= ${desde} and removida_em is null and estado <> 'removida'
+           and not (chave_dedupe = any(${chaves}))
+           -- Mesma transacao com texto/data reescritos (veio com outra
+           -- chave): nao sumiu; a consolidacao junta as duas (14.45).
+           and (pluggy_id is null or not (pluggy_id = any(${ids})))`;
+      return { novas, existentes: jaExistem, removidas: r.count };
+    }
+
+    // Investimento escolhido como poupanca: o unico cujos movimentos sao lidos.
+    const poupancas = new Set<string>(
+      (await sql`select conta_pluggy_id from contas_pluggy where user_id = ${uid} and eh_poupanca`)
+        .map((r) => r.conta_pluggy_id as string),
+    );
+
     for (const { banco, id: itemId } of itens) {
       const parcial: Record<string, unknown> = { banco };
       try {
@@ -299,103 +480,63 @@ Deno.serve(async (req) => {
           }
           lidas += ts.length;
 
-          // Chave de deduplicacao (14.17): providerId nao vem pelo MeuPluggy e
-          // o id da Pluggy muda em delete+recreate. Hash do conteudo + ordinal
-          // entre identicas (duas compras iguais no mesmo dia sao legitimas).
-          const linhas = [];
-          const grupos = new Map<string, TransacaoPluggy[]>();
-          for (const t of ts) {
-            const valor = Math.abs(t.amountInAccountCurrency ?? t.amount);
-            const base = await sha256(`${conta.id}|${t.date.slice(0, 10)}|${valor.toFixed(2)}|${t.description}`);
-            grupos.set(base, [...(grupos.get(base) ?? []), t]);
+          const c = await gravarTransacoes(conta, ts);
+          novas += c.novas;
+          existentes += c.existentes;
+          removidas += c.removidas;
+        }
+
+        // Investimentos (14.47): saldo e foto de cada um; movimentos so do que
+        // for a poupanca. Falhar aqui nao perde o que ja foi lido das contas.
+        // Custo: 1 chamada por banco + 1 (ou mais paginas) para a poupanca.
+        try {
+          const invs = (await pluggy(apiKey, `/investments?itemId=${itemId}&pageSize=500`)).results ?? [];
+          const invEm: string = item.statusDetail?.investments?.lastUpdatedAt ?? dadoEm;
+          let movimentos = 0;
+          for (const v of invs) {
+            if (typeof v?.id !== 'string') continue;
+            if (!simular) {
+              const { taxa, indexador } = taxaDoInvestimento(v);
+              const saldo = typeof v.balance === 'number' && Number.isFinite(v.balance) ? v.balance : null;
+              await sql`
+                insert into contas_pluggy (user_id, conta_pluggy_id, item_id, banco, tipo, subtipo, saldo, saldo_em,
+                                           taxa, indexador, situacao, vencimento)
+                values (${uid}, ${v.id}, ${itemId}, ${banco}, 'INVESTMENT', ${v.subtype ?? v.type ?? null}, ${saldo}, now(),
+                        ${taxa}, ${indexador}, ${typeof v.status === 'string' ? v.status.slice(0, 30) : null},
+                        ${typeof v.dueDate === 'string' ? v.dueDate.slice(0, 10) : null})
+                on conflict (user_id, conta_pluggy_id) do update
+                  set saldo = excluded.saldo, saldo_em = now(), subtipo = excluded.subtipo,
+                      taxa = excluded.taxa, indexador = excluded.indexador,
+                      situacao = excluded.situacao, vencimento = excluded.vencimento
+                  where contas_pluggy.tipo = 'INVESTMENT'`;
+              if (saldo !== null) {
+                await sql`
+                  insert into historico_saldos (user_id, conta_pluggy_id, data, saldo, dado_em)
+                  values (${uid}, ${v.id}, dia_da_foto(${invEm}::timestamptz), ${saldo}, ${invEm})
+                  on conflict (user_id, conta_pluggy_id, data) do update
+                    set saldo = excluded.saldo, dado_em = excluded.dado_em, lido_em = now()
+                    where excluded.dado_em >= historico_saldos.dado_em`;
+              }
+            }
+            if (!poupancas.has(v.id)) continue;
+
+            const ms: MovimentoInvestimento[] = [];
+            for (let pagina = 1, total = 1; pagina <= total && pagina <= 20; pagina++) {
+              const r = await pluggy(apiKey, `/investments/${v.id}/transactions?from=${desde}&page=${pagina}&pageSize=500`);
+              ms.push(...(r.results ?? []));
+              total = Number(r.totalPages) || 1;
+            }
+            const ts = ms.map(movimentoComoTransacao).filter((t): t is TransacaoGravavel => t !== null);
+            movimentos += ts.length;
+            lidas += ts.length;
+            const c = await gravarTransacoes({ id: v.id, type: 'INVESTMENT' }, ts);
+            novas += c.novas;
+            existentes += c.existentes;
+            removidas += c.removidas;
           }
-          for (const [base, grupo] of grupos) {
-            grupo.sort((a, b) => (a.order ?? 0) - (b.order ?? 0) || a.id.localeCompare(b.id));
-            grupo.forEach((t, i) => {
-              const valor = Math.abs(t.amountInAccountCurrency ?? t.amount);
-              const sentido = t.type === 'CREDIT' ? 'receita' : 'despesa';
-              // Documento do outro lado da transferencia: comparado e DESCARTADO.
-              const docOutroLado = soDigitos(
-                sentido === 'despesa'
-                  ? t.paymentData?.receiver?.documentNumber?.value
-                  : t.paymentData?.payer?.documentNumber?.value,
-              );
-              const cc = t.creditCardMetadata;
-              // Parcela escrita so no texto ("SERGIO S 6/10"); mesma regra de
-              // parcela_do_texto() no banco.
-              const parcelaTexto = conta.type === 'CREDIT' && !cc?.totalInstallments
-                ? parcelaDoTexto(t.description) : null;
-              linhas.push({
-                user_id: uid,
-                pluggy_id: t.id,
-                chave_dedupe: `${base}#${i}`,
-                conta_pluggy_id: conta.id,
-                tipo_conta: conta.type,
-                data: t.date.slice(0, 10),
-                valor: valor.toFixed(2),
-                sentido,
-                descricao: t.description,
-                tipo_operacao: t.operationType ?? null,
-                meio_inferido: meioInferido(conta.type, t),
-                status_pluggy: t.status ?? null,
-                bill_id: cc?.billId ?? null,
-                fatura_prevista: cc?.billForecastDate ?? null,
-                parcela_numero: cc?.installmentNumber ?? parcelaTexto?.numero ?? null,
-                parcela_total: cc?.totalInstallments ?? parcelaTexto?.total ?? null,
-                data_compra_original: cc?.purchaseDate ? cc.purchaseDate.slice(0, 10) : null,
-                tipo_pagamento: cc?.paymentType ?? null,
-                // 3 estados (14.21): true = para si; false = terceiro
-                // identificado (Pix conta na hora); null = desconhecido (sem
-                // OWNER_CPF ou sem documento) -- continua fora do saldo.
-                transferencia_propria: cpf.length === 11 && docOutroLado ? docOutroLado === cpf : null,
-              });
-            });
-          }
-
-          const chaves = linhas.map((l) => l.chave_dedupe);
-          const ids = linhas.map((l) => l.pluggy_id);
-          const jaExistem = chaves.length
-            ? (await sql`select count(*)::int as n from transacoes_bancarias
-                         where user_id = ${uid} and chave_dedupe = any(${chaves})`)[0].n
-            : 0;
-          existentes += jaExistem;
-          novas += linhas.length - jaExistem;
-          if (simular || linhas.length === 0) continue;
-
-          await sql`
-            insert into transacoes_bancarias ${sql(linhas)}
-            on conflict (user_id, chave_dedupe) do update
-              set pluggy_id = excluded.pluggy_id,
-                  status_pluggy = excluded.status_pluggy,
-                  bill_id = excluded.bill_id,
-                  fatura_prevista = excluded.fatura_prevista,
-                  tipo_pagamento = excluded.tipo_pagamento,
-                  parcela_numero = excluded.parcela_numero,
-                  parcela_total = excluded.parcela_total,
-                  -- Documento ja visto nao se perde quando o banco reenvia a
-                  -- transacao sem ele (14.45).
-                  transferencia_propria = coalesce(excluded.transferencia_propria,
-                                                   transacoes_bancarias.transferencia_propria),
-                  removida_em = null,
-                  estado = case when transacoes_bancarias.estado = 'removida'
-                                then 'para_revisar'::estado_banco else transacoes_bancarias.estado end,
-                  atualizada_em = now()`;
-
-          // Sumiu do banco dentro da janela relida: removida (14.5). Lista
-          // vazia NAO conta -- e o sintoma de consentimento vencido (14.9) e
-          // apagaria o historico. Vinculadas/confirmadas so recebem o aviso.
-          const r = await sql`
-            update transacoes_bancarias
-               set estado = case when estado in ('para_revisar', 'ignorada')
-                                 then 'removida'::estado_banco else estado end,
-                   removida_em = now(), atualizada_em = now()
-             where user_id = ${uid} and conta_pluggy_id = ${conta.id}
-               and data >= ${desde} and removida_em is null and estado <> 'removida'
-               and not (chave_dedupe = any(${chaves}))
-               -- Mesma transacao com texto/data reescritos (veio com outra
-               -- chave): nao sumiu; a consolidacao junta as duas (14.45).
-               and (pluggy_id is null or not (pluggy_id = any(${ids})))`;
-          removidas += r.count;
+          Object.assign(parcial, { investimentos: invs.length, movimentos_investimento: movimentos });
+        } catch (e) {
+          parcial.investimentos_erro = (e as Error).message;
         }
 
         if (!simular) {
@@ -442,7 +583,7 @@ Deno.serve(async (req) => {
     }
     const corpoResposta = { simular, dias, desde, itens: resumo, cdi, duplicadas_removidas: duplicadas, casadas_automaticamente: casadas, push };
     console.log(JSON.stringify(corpoResposta));
-    return Response.json(corpoResposta, { status: resumo.some((r) => r.erro) ? 207 : 200 });
+    return Response.json(corpoResposta, { status: resumo.some((r) => r.erro || r.investimentos_erro) ? 207 : 200 });
   } catch (e) {
     console.error(`falhou: ${(e as Error).message}`);
     // Erro temporario: 5xx (o GitHub Actions marca a execucao como falha).

@@ -23,7 +23,7 @@ type ItemRevisar = {
   valor: number;
   sentido: 'receita' | 'despesa';
   descricao: string;
-  tipo_conta: 'BANK' | 'CREDIT';
+  tipo_conta: 'BANK' | 'CREDIT' | 'INVESTMENT';
   tipo_operacao: string | null;
   meio_inferido: string | null;
   parcela_numero: number | null;
@@ -112,7 +112,7 @@ const sinal = (sentido: string) => (sentido === 'receita' ? '+' : '-');
 // Dois jeitos de revisar (ESPECIFICACAO.md 14.34): por mes (ciclo) ou por
 // conta de um banco (todos os meses, mais recentes primeiro, para conferir
 // lado a lado com o app do banco). A escolha fica guardada neste aparelho.
-type TipoConta = 'BANK' | 'CREDIT';
+type TipoConta = 'BANK' | 'CREDIT' | 'INVESTMENT';
 type Escopo = { modo: 'mes'; ciclo: string } | { modo: 'banco'; banco: string; tipo: TipoConta };
 type ContaFila = { banco: string; tipo: TipoConta; n: number };
 
@@ -134,7 +134,8 @@ const gravarPreferencia = (chave: string, valor: string): void => {
   }
 };
 
-const rotuloConta = (banco: string, tipo: TipoConta) => `${banco} · ${tipo === 'CREDIT' ? 'cartão' : 'conta'}`;
+const rotuloConta = (banco: string, tipo: TipoConta) =>
+  `${banco} · ${tipo === 'CREDIT' ? 'cartão' : tipo === 'INVESTMENT' ? 'cofrinho' : 'conta'}`;
 
 export async function renderRevisar(page: HTMLElement): Promise<void> {
   page.innerHTML = `<p>Carregando...</p>`;

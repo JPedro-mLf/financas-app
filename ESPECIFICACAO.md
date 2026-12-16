@@ -198,10 +198,10 @@ pessoa antes de rodar as migrations no projeto dela:
 - **Conta poupança** — a migration `20261211000001` marca a poupança pelo
   nome do banco (`Bradesco`, decisão deste dono) e só aceita uma por pessoa.
   Num projeto novo a marcação não acha nada (a migration roda antes da
-  primeira sincronização): marque `contas_pluggy.eh_poupanca` à mão depois da
-  primeira carga, ou crie a escolha na Configuração (pendência em 0.6). Quem
-  guarda em CDB, Tesouro ou "cofrinho" usa outro tipo de conta e outro
-  rendimento.
+  primeira sincronização): depois da primeira sincronização, cada pessoa
+  escolhe em Configuração › Poupança uma conta poupança ou um
+  cofrinho/caixinha (investimento, 14.47). Cofrinho atrelado ao CDI usa a
+  taxa informada pelo banco.
 - **Padrões de texto dos bancos** — pagamento de fatura, crédito de fatura
   parcelada, pares que se anulam, Pix no crédito, juros/tarifas, rendimento da
   poupança: reconhecidos por textos dos bancos deste dono (Nubank, PicPay,
@@ -230,7 +230,6 @@ pessoa antes de rodar as migrations no projeto dela:
   do Supabase não cadastra fator. Hoje é preciso cadastrar por fora (pequeno
   script com `supabase-js`: login, `auth.mfa.enroll`, `challengeAndVerify`).
   Para os apps novos, vale permitir o cadastro na tela de login.
-- **Escolher a conta poupança na Configuração** (hoje é por migration/SQL).
 - **Banner de saúde da sincronização**, **regras de categoria** e
   **conexões** na Configuração, e **"Criar parcelamento" a partir de uma
   transação**: previstos em 14.11/14.20, não implementados.
@@ -383,7 +382,7 @@ precisam ser revistos (ou virar configuração) para outra pessoa:
 | Fechamento 27 e vencimento 3 | padrão da tabela `config` e da tela de Configuração | Editável; os padrões são deste usuário (exemplo, não regra) |
 | Taxa do cheque especial (8,965% a.m.) | padrão de `config.taxa_cheque_especial` e da tela | Editável; o padrão é do banco deste usuário |
 | Rendimento da poupança em % do CDI (padrão 100) | `config.percentual_cdi` (14.46) | Editável; cada pessoa informa o da sua conta (ex.: 115% do CDI) |
-| Qual conta é a poupança | `contas_pluggy.eh_poupanca`, marcada por migration pelo nome do banco (14.43) | **Fixa na migration**; sem tela |
+| Qual conta é a poupança | `contas_pluggy.eh_poupanca`: conta poupança ou cofrinho (investimento) (14.43, 14.47) | Editável em Configuração › Poupança (`escolher_poupanca`) |
 | Salário: ciclo de `data + 5 dias`, tolerâncias de 10% (automático) e 40% (sugestão) | motor (14.23) | **Fixas** |
 | Depósito em dinheiro é sempre receita | motor (14.36) | **Decisão pessoal fixa** |
 | Transferência do próprio CPF sem par ignorada depois de 3 dias | motor (14.37) | **Fixa** |
@@ -614,7 +613,8 @@ saldos (
 >   (`guardar_poupanca`/`resgate_poupanca`, 14.43); `descontos_folha.categoria_id`
 >   (14.23); `avulsos.transacao_banco_id` (14.19).
 > - **Tabelas novas:** `transacoes_bancarias`, `contas_pluggy` (com
->   `eh_poupanca`), `conexoes_pluggy`, `regras_categoria` (14.19);
+>   `eh_poupanca`; tipo `INVESTMENT` com `taxa`, `indexador`, `situacao` e
+>   `vencimento`, 14.47), `conexoes_pluggy`, `regras_categoria` (14.19);
 >   `inscricoes_push` (14.39, 14.42); `historico_saldos` (14.43); e
 >   `privado.testes_push`, fora da API (14.42).
 > - Os padrões de `config` (27, 3, taxa do cheque especial) são os deste
@@ -700,7 +700,7 @@ em aberto; o design abaixo é o que foi construído e testado):
 > | `v_saude_conexoes` | 14.9, 14.19 | Não (banner pendente, 14.9) |
 > | `v_parcelamentos_cadastro`, `v_recorrentes_cadastro` | 14.40 | Sim (Parcelas, Configuração) |
 > | `v_saldo_real` | 14.43 | Sim (Resumo) |
-> | `v_poupanca`, `v_poupanca_projecao`, `v_movimentos_poupanca`, `v_extrato_poupanca` | 14.43, 14.44, 14.46 | Sim (Poupança) |
+> | `v_poupanca`, `v_poupanca_projecao`, `v_movimentos_poupanca`, `v_extrato_poupanca` | 14.43, 14.44, 14.46, 14.47 | Sim (Poupança) |
 
 Decisões de design tomadas na implementação:
 
@@ -1313,6 +1313,7 @@ GitHub Actions (cron) ──▶ Edge Function pluggy-sync
 > pg_cron (08:30 e 21:30 de Brasília) ──▶ privado.disparar_sincronizacao()
 >    ──▶ pg_net (POST com x-sync-secret lido do Vault) ──▶ Edge Function pluggy-sync
 >        POST /auth · GET /items/{id} · GET /accounts · GET /v2/transactions (14 dias)
+>        · GET /investments · GET /investments/{id}/transactions (só a poupança, 14.47)
 >        ──▶ whitelist de campos (R3) ──▶ transacoes_bancarias, contas_pluggy,
 >            conexoes_pluggy, historico_saldos
 >        ──▶ casar_transacoes_bancarias(uid)  [SQL]
@@ -2860,9 +2861,8 @@ CLI no stderr e a contar `historico_saldos`).
   `SAVINGS_ACCOUNT` cujo `banco` (o rótulo de `PLUGGY_ITEMS`, 14.8) é o deste
   usuário. **Num projeto novo isso não funciona sozinho:** a migration roda
   antes da primeira sincronização (não há conta para marcar) e o nome do banco
-  é outro. Não há tela para escolher a conta: num app novo, marcar
-  `eh_poupanca` depois da primeira sincronização (ou criar a escolha na
-  Configuração) e decidir se uma poupança só basta.
+  é outro. Desde 14.47 a escolha é na Configuração (conta poupança ou
+  cofrinho/investimento); continua uma poupança só por pessoa.
 - **Categorias:** `categorias.papel` (`guardar_poupanca` = despesa,
   `resgate_poupanca` = receita), uma de cada por usuário: "Guardar na poupança" e
   "Resgate da poupança". O nome pode mudar; o papel não.
@@ -3128,3 +3128,75 @@ Construção (migration `20261215000001_poupanca_cdi`, função `pluggy-sync`):
 - Testes: 24_poupanca_rendimento reescrito (33), com a tabela de CDI trocada
   dentro da transação (não depende da cotação real); 05 e 23 ajustados; 357
   no total, todos passando no teste.
+
+### 14.47 Cofrinho (investimento) como poupança (16/12/2026) [no ambiente de testes]
+
+O cofrinho/caixinha dos bancos digitais não é uma conta: a Pluggy o entrega em
+`GET /investments` (no Nubank, `FIXED_INCOME`/`CDB` da Nu Financeira, com a
+taxa em % do CDI; resposta da Pluggy confirmada no suporte em 24/10/2026). Até
+aqui a sincronização só lia contas, então o saldo do cofrinho não aparecia. No
+caso deste dono: um cofrinho do Nubank a % do CDI.
+
+- **Migration `20261216000001_cofrinho_investimentos`.** `contas_pluggy.tipo`
+  e `transacoes_bancarias.tipo_conta` aceitam `INVESTMENT`. Cada investimento
+  vira uma linha de `contas_pluggy`, com `taxa` (115 = 115% do indexador),
+  `indexador` (`CDI` só quando é % do CDI puro; CDI mais taxa fixa vira
+  `CDI+`), `situacao` (`ACTIVE`, `TOTAL_WITHDRAWAL`...) e `vencimento`. Sem
+  nome nem número do título. Fica fora do "Saldo de hoje" (`v_saldo_real` só
+  soma `BANK`).
+- **`escolher_poupanca(conta)`** (security definer, MFA): conta poupança
+  (`BANK`/`SAVINGS_ACCOUNT`) ou investimento do próprio usuário; `null` =
+  nenhuma. **Recusa a troca se a poupança atual ainda tem saldo** (última
+  foto > 0): uma conta poupança que deixa de ser a poupança vira conta comum e
+  entraria no "Saldo de hoje". Roda o motor em seguida. O que já foi contado da
+  poupança anterior fica como está, e as guardas de Desfazer/Confirmar
+  (`conta_como_poupanca`) passam a reconhecer o Guardar/Resgate pelo
+  lançamento gravado (conta poupança ou investimento numa categoria de
+  Guardar/Resgate), não só pela poupança marcada hoje.
+- **Sincronização:** `GET /investments?itemId` em cada banco grava saldo e foto
+  diária (`historico_saldos`) de cada investimento. Os movimentos
+  (`GET /investments/{id}/transactions`, janela de 14 dias) só são lidos do
+  investimento que é a poupança, e entram como transações dele: aplicação =
+  entrada (CREDIT), resgate/amortização = saída pelo **líquido** (o que chega
+  na conta corrente, depois de IR/IOF; sem `netAmount`, o bruto menos
+  `expenses`), rendimento e imposto ficam só no
+  cofrinho. Aplicação/resgate têm `transferencia_propria = true`. Assim o
+  motor de 14.43 vale igual: aplicação = Guardar, resgate = Resgate, o lado da
+  conta corrente (mesmo banco) vira `interna`. Falha na leitura de
+  investimentos não perde o que já foi lido das contas (resposta 207 com
+  `investimentos_erro`).
+- **Custo na Pluggy:** 1 chamada por banco + 1 para a poupança, por
+  sincronização (≈12 por dia, ≈370 por mês). O uso pessoal pelo MeuPluggy é
+  gratuito, sem cota mensal documentada (limites: 5 conexões, sem uso
+  comercial); o limite por minuto é de 360 chamadas por endpoint.
+- **Rendimento:** investimento com indexador `CDI` usa a taxa do banco
+  (`v_poupanca.percentual_do_banco`); conta poupança ou outro indexador usa
+  `config.percentual_cdi` (14.46). IR de um resgate aparece como diferença na
+  conferência (o saldo é bruto, o resgate conta pelo líquido).
+- **Configuração:** novo cartão "Poupança", com o seletor (conta poupança ou
+  investimento ainda com dinheiro, mais a poupança atual) e o % do CDI (saiu
+  do cartão "Ciclo"). Aba Poupança: "cofrinho do Nubank", "115% do CDI, taxa
+  do banco", "Movimentos no cofrinho", e aviso se o cofrinho escolhido foi
+  resgatado por inteiro (ou parou de vir) e o banco tem outro investimento
+  ativo (pode ser o mesmo cofrinho com outro título: os movimentos só são
+  lidos do escolhido). Revisar: rótulo "cofrinho".
+- **Ambiente de testes:** sem os segredos da Pluggy, a carga dos
+  investimentos foi feita por um script local que replica a sincronização
+  (mesmas regras e mesma chave de deduplicação), depois da cópia do oficial de
+  16/12/2026. Resultado: o cofrinho como poupança, com a taxa do banco; a
+  aplicação contou como Guardar e a saída da conta corrente virou `interna`.
+- **Publicar no oficial:** depois da migration e da função, uma sincronização
+  grava os investimentos; aí escolher o cofrinho em Configuração › Poupança e
+  sincronizar de novo (os movimentos só são lidos do investimento que já é a
+  poupança).
+- Revisão independente (3 revisores, cada achado conferido por outro agente):
+  confirmou (1) a troca jogando a poupança anterior com saldo no "Saldo de
+  hoje" e (2) as guardas de Desfazer/Confirmar presas à poupança de hoje,
+  ambos corrigidos; dos plausíveis, o resgate sem `netAmount`, o aviso de
+  cofrinho com outro título e o teste de isolamento entre usuários foram
+  tratados. Refutado: `fixedAnnualRate = 0` (o Nubank manda nulo).
+- Limitação conhecida: uma poupança só. Se o banco registrar cada aplicação
+  como um título novo enquanto o anterior ainda tem saldo, só o escolhido é
+  acompanhado (a confirmar na próxima aplicação real).
+- Testes: `26_cofrinho_poupanca` (31); 388 no total, todos passando no teste,
+  com a migration aplicada do zero (cópia do oficial de 16/12/2026).

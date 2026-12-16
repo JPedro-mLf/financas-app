@@ -5,7 +5,8 @@ import { esc, formatBRL, formatData, rotuloCiclo, todayISO } from '../lib/format
 // diferenca e o que conta como Guardar/Resgate sao decididos no banco
 // (v_poupanca, v_poupanca_projecao, v_movimentos_poupanca, v_extrato_poupanca
 // e o motor). O rendimento usa o CDI do Banco Central (cdi_diario) vezes
-// config.percentual_cdi (14.46).
+// config.percentual_cdi (14.46), ou a taxa informada pelo banco quando a
+// poupanca e um cofrinho (investimento) atrelado ao CDI (14.47).
 
 type Poupanca = {
   banco: string;
@@ -23,6 +24,8 @@ type Poupanca = {
   cdi_mensal: number | null;
   rendimento_estimado: number | null;
   saldo_hoje_estimado: number | null;
+  tipo_conta: 'BANK' | 'INVESTMENT';
+  percentual_do_banco: boolean;
 };
 
 type Previsao = {
@@ -53,6 +56,7 @@ type Extrato = {
 };
 
 type Foto = { data: string; saldo: number };
+type Investimento = { banco: string; situacao: string | null; saldo_em: string | null; eh_poupanca: boolean };
 
 const ROTULO_SITUACAO: Record<Extrato['situacao'], string> = {
   contado: 'conta como Guardar/Resgate',
@@ -69,16 +73,18 @@ const DICA_PLANEJAR = `
 export async function renderPoupanca(page: HTMLElement): Promise<void> {
   page.innerHTML = '<p>Carregando poupança...</p>';
 
-  const [cicloRes, poupRes, contaRes] = await Promise.all([
+  const [cicloRes, poupRes, contaRes, invRes] = await Promise.all([
     supabase.rpc('ciclo', { d: todayISO() }),
     supabase
       .from('v_poupanca')
       .select(
         'banco, data_saldo, saldo_real, data_inicio, saldo_inicio, guardado, resgatado, saldo_esperado, diferenca, ' +
-          'percentual_cdi, cdi_data, cdi_anual, cdi_mensal, rendimento_estimado, saldo_hoje_estimado',
+          'percentual_cdi, cdi_data, cdi_anual, cdi_mensal, rendimento_estimado, saldo_hoje_estimado, ' +
+          'tipo_conta, percentual_do_banco',
       )
       .maybeSingle(),
     supabase.from('contas_pluggy').select('conta_pluggy_id').eq('eh_poupanca', true).maybeSingle(),
+    supabase.from('contas_pluggy').select('banco, situacao, saldo_em, eh_poupanca').eq('tipo', 'INVESTMENT'),
   ]);
   if (cicloRes.error || poupRes.error || contaRes.error) {
     const erro = cicloRes.error ?? poupRes.error ?? contaRes.error;
@@ -91,7 +97,8 @@ export async function renderPoupanca(page: HTMLElement): Promise<void> {
     page.innerHTML = `
       <h1>Poupança</h1>
       <section class="cartao">
-        <p>Nenhuma conta conectada está marcada como poupança.</p>
+        <p>Nenhuma conta conectada está marcada como poupança. Escolha a conta poupança ou o cofrinho em
+          Configuração › Poupança.</p>
       </section>`;
     return;
   }
@@ -131,10 +138,11 @@ export async function renderPoupanca(page: HTMLElement): Promise<void> {
   page.innerHTML = `
     <h1>Poupança</h1>
     ${avisoCdiAntigo(p)}
+    ${avisoCofrinhoTrocado(p, (invRes.data ?? []) as Investimento[])}
     ${renderSaldo(p)}
     ${renderPrevisao(p, previsao)}
     ${renderCiclo(ciclo, movimentos)}
-    ${renderExtrato(extrato)}
+    ${renderExtrato(p, extrato)}
     ${renderFotos(fotos)}
   `;
 }
@@ -153,7 +161,7 @@ function renderSaldo(p: Poupanca): string {
   return `
     <section class="cartao">
       <h2>Saldo</h2>
-      <p>No banco (${esc(p.banco)}, ${formatData(p.data_saldo)}): <strong>${formatBRL(p.saldo_real)}</strong></p>
+      <p>No banco (${esc(nomeDaPoupanca(p))}, ${formatData(p.data_saldo)}): <strong>${formatBRL(p.saldo_real)}</strong></p>
       ${
         p.data_saldo !== todayISO() && p.saldo_hoje_estimado != null
           ? `<p>Estimado para hoje: <strong>${formatBRL(p.saldo_hoje_estimado)}</strong></p>
@@ -172,11 +180,18 @@ function renderSaldo(p: Poupanca): string {
         dif === 0
           ? 'O saldo do banco bate com o que o app esperava.'
           : temTaxa
-            ? 'A diferença é o rendimento acima ou abaixo do percentual do CDI informado, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate. Se ela crescer sempre no mesmo sentido, ajuste o percentual em Configuração.'
+            ? p.percentual_do_banco
+              ? 'A diferença é o rendimento acima ou abaixo do estimado (por exemplo, imposto de renda descontado num resgate), ou algo que entrou ou saiu sem ser Guardar ou Resgate.'
+              : 'A diferença é o rendimento acima ou abaixo do percentual do CDI informado, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate. Se ela crescer sempre no mesmo sentido, ajuste o percentual em Configuração.'
             : 'A diferença é o rendimento, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate.'
       }</p>`
       }
     </section>`;
+}
+
+// "cofrinho do Nubank" ou "Bradesco".
+function nomeDaPoupanca(p: Poupanca): string {
+  return p.tipo_conta === 'INVESTMENT' ? `cofrinho do ${p.banco}` : p.banco;
 }
 
 function formatPct(valor: number | null, casas: number): string {
@@ -185,7 +200,7 @@ function formatPct(valor: number | null, casas: number): string {
 
 // "115% do CDI · CDI 1,08% ao mês (13,65% ao ano) em 14/12/2026"
 function descreverTaxa(p: Poupanca): string {
-  return `${formatPct(p.percentual_cdi, 2)} do CDI · CDI ${formatPct(Number(p.cdi_mensal ?? 0) * 100, 2)} ao mês` +
+  return `${formatPct(p.percentual_cdi, 2)} do CDI${p.percentual_do_banco ? ', taxa do banco' : ''} · CDI ${formatPct(Number(p.cdi_mensal ?? 0) * 100, 2)} ao mês` +
     ` (${formatPct(Number(p.cdi_anual ?? 0) * 100, 2)} ao ano) em ${formatData(p.cdi_data!)}`;
 }
 
@@ -198,6 +213,22 @@ function avisoCdiAntigo(p: Poupanca): string {
   if (dias <= 5) return '';
   return `<p class="msg erro">O CDI não é atualizado desde ${formatData(p.cdi_data)}: a busca no Banco Central
     está falhando. O rendimento usa a última taxa conhecida até a próxima sincronização dar certo.</p>`;
+}
+
+// 14.47: o cofrinho escolhido foi resgatado por inteiro ou parou de vir da
+// Pluggy (mais de 3 dias sem leitura), e o mesmo banco tem outro investimento
+// ativo: pode ser o cofrinho com outro titulo. Os movimentos so sao lidos do
+// escolhido, entao avisa.
+function avisoCofrinhoTrocado(p: Poupanca, invs: Investimento[]): string {
+  if (p.tipo_conta !== 'INVESTMENT') return '';
+  const atual = invs.find((i) => i.eh_poupanca);
+  if (!atual) return '';
+  const parado = atual.saldo_em == null || Date.now() - Date.parse(atual.saldo_em) > 3 * 864e5;
+  if (atual.situacao !== 'TOTAL_WITHDRAWAL' && !parado) return '';
+  const outro = invs.some((i) => !i.eh_poupanca && i.banco === atual.banco && i.situacao === 'ACTIVE');
+  if (!outro) return '';
+  return `<p class="msg erro">O cofrinho escolhido ${atual.situacao === 'TOTAL_WITHDRAWAL' ? 'foi resgatado por inteiro' : 'não aparece mais na sincronização'}
+    e o ${esc(atual.banco)} tem outro investimento ativo. Se for o seu cofrinho, escolha-o em Configuração › Poupança.</p>`;
 }
 
 function semRendimento(p: Poupanca): string {
@@ -262,13 +293,15 @@ function renderCiclo(ciclo: string, movimentos: Movimento[]): string {
     </section>`;
 }
 
-function renderExtrato(extrato: Extrato[]): string {
+function renderExtrato(p: Poupanca, extrato: Extrato[]): string {
+  const onde = p.tipo_conta === 'INVESTMENT' ? 'no cofrinho' : 'na conta poupança';
   return `
     <section class="cartao">
-      <h2>Movimentos na conta poupança</h2>
+      <h2>Movimentos ${onde}</h2>
       ${
         extrato.length === 0
-          ? '<p class="msg">Nenhum movimento na conta poupança ainda.</p>'
+          ? `<p class="msg">Nenhum movimento ${onde} ainda.${
+              p.tipo_conta === 'INVESTMENT' ? ' Aplicações e resgates chegam na sincronização (últimos 14 dias).' : ''}</p>`
           : `<ul class="lista-resumida">${extrato.map((e) => `
               <li>
                 <span class="resumo-descricao">${esc(e.descricao)}</span>
@@ -278,7 +311,8 @@ function renderExtrato(extrato: Extrato[]): string {
                 </div>
               </li>`).join('')}</ul>`
       }
-      <p class="msg">Entrada na poupança conta como Guardar (sai do dinheiro disponível); saída, como Resgate.
+      <p class="msg">${p.tipo_conta === 'INVESTMENT' ? 'Aplicação' : 'Entrada na poupança'} conta como Guardar
+        (sai do dinheiro disponível); ${p.tipo_conta === 'INVESTMENT' ? 'resgate' : 'saída'}, como Resgate.
         Rendimento fica só na poupança.</p>
     </section>`;
 }
