@@ -3084,7 +3084,7 @@ Correção (migration `20261213000001_duplicadas_pluggy`, função `pluggy-sync`
   simulação (o total absoluto era maior porque a simulação usou a cópia de
   testes, anterior às últimas sincronizações).
 
-### 14.46 Rendimento da poupança pelo CDI (15/12/2026) [no ambiente de testes]
+### 14.46 Rendimento da poupança pelo CDI (15/12/2026) [publicado no oficial em 16/12/2026]
 
 Pedido: o rendimento da poupança deixa de ser uma porcentagem fixa ao mês e
 passa a ser calculado sobre o CDI, informado como % do CDI (ex.: 115% do CDI
@@ -3130,7 +3130,7 @@ Construção (migration `20261215000001_poupanca_cdi`, função `pluggy-sync`):
   dentro da transação (não depende da cotação real); 05 e 23 ajustados; 357
   no total, todos passando no teste.
 
-### 14.47 Cofrinho (investimento) como poupança (16/12/2026) [no ambiente de testes]
+### 14.47 Cofrinho (investimento) como poupança (16/12/2026) [publicado no oficial em 16/12/2026]
 
 O cofrinho/caixinha dos bancos digitais não é uma conta: a Pluggy o entrega em
 `GET /investments` (no Nubank, `FIXED_INCOME`/`CDB` da Nu Financeira, com a
@@ -3202,7 +3202,7 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
 - Testes: `26_cofrinho_poupanca` (31); 388 no total, todos passando no teste,
   com a migration aplicada do zero (cópia do oficial de 16/12/2026).
 
-### 14.48 Resumo mais limpo e valores fixos com pausa e período (16/12/2026) [no ambiente de testes]
+### 14.48 Resumo mais limpo e valores fixos com pausa e período (16/12/2026) [publicado no oficial em 16/12/2026]
 
 - **Resumo:** saem o texto "O saldo de cada banco é o da última atualização
   dele..." (explicação de funcionamento) e a linha "Poupança neste mês" (a aba
