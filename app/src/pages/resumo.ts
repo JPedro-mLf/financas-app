@@ -16,7 +16,6 @@ type ResumoCiclo = {
 type PrevisaoLinha = { ciclo: string; saldo_projetado: number; juros_cheque_especial?: number };
 type CategoriaLinha = { categoria_nome: string; total: number };
 type CategoriaCiclo = CategoriaLinha & { tipo: 'receita' | 'despesa'; papel: string | null };
-type MovPoupanca = { papel: string; valor: number; status: string | null };
 type SaldoReal = {
   data_ref: string;
   data_mais_antiga: string;
@@ -30,7 +29,6 @@ type SaldoReal = {
 // a superficie do app (ver ESPECIFICACAO.md -- skill de dataviz).
 const CORES_CATEGORIA = ['#d95926', '#199e70', '#c98500', '#d55181', '#9085e9', '#2f8fd8', '#7a9a2f', '#b5653a'];
 const COR_OUTRAS = '#6b7280';
-const MAX_CATEGORIAS_VISIVEIS = 8;
 
 export async function renderResumo(page: HTMLElement): Promise<void> {
   page.innerHTML = `<p>Carregando resumo...</p>`;
@@ -89,7 +87,7 @@ async function renderCiclo(
 ): Promise<void> {
   page.innerHTML = `<p>Carregando resumo...</p>`;
 
-  const [painel, saldoReal, resumoRes, acumuladoRes, categoriasRes, periodo, poupancaRes] = await Promise.all([
+  const [painel, saldoReal, resumoRes, acumuladoRes, categoriasRes, periodo] = await Promise.all([
     painelFixo,
     painelSaldo,
     supabase.from('v_resumo_ciclo').select('*').eq('ciclo', ciclo).maybeSingle(),
@@ -100,10 +98,9 @@ async function renderCiclo(
       .eq('ciclo', ciclo)
       .order('total', { ascending: false }),
     periodoDoCiclo(ciclo),
-    supabase.from('v_movimentos_poupanca').select('papel, valor, status').eq('ciclo', ciclo),
   ]);
 
-  if (painel === null || resumoRes.error || acumuladoRes.error || categoriasRes.error || poupancaRes.error) {
+  if (painel === null || resumoRes.error || acumuladoRes.error || categoriasRes.error) {
     page.innerHTML = `<p class="msg erro">Erro ao carregar o resumo.</p>`;
     return;
   }
@@ -113,16 +110,9 @@ async function renderCiclo(
   const saldoAcumulado = acumulado?.saldo_acumulado;
   const linhasCategoria = (categoriasRes.data ?? []) as CategoriaCiclo[];
   // Guardar/Resgate da poupanca contam no saldo, mas nao sao gasto: ficam
-  // fora do ranking e aparecem numa linha propria (feito x previsto).
-  const categorias = linhasCategoria.filter((c) => c.tipo === 'despesa' && !c.papel);
-  const movPoupanca = (poupancaRes.data ?? []) as MovPoupanca[];
-  const somaPoupanca = (papel: string, feito: boolean) =>
-    movPoupanca
-      .filter((m) => m.papel === papel && (m.status === 'pago') === feito)
-      .reduce((s, m) => s + Number(m.valor), 0);
-  const guardado = somaPoupanca('guardar_poupanca', true);
-  const aGuardar = somaPoupanca('guardar_poupanca', false);
-  const resgatado = somaPoupanca('resgate_poupanca', true);
+  // fora do ranking (a aba Poupanca mostra o mes). Todas as categorias com
+  // gasto no mes aparecem (dez/2026: antes, as 8 maiores + "Outras").
+  const categorias = linhasCategoria.filter((c) => c.tipo === 'despesa' && !c.papel && Number(c.total) > 0);
 
   page.innerHTML = `
     ${htmlNavMes(`Resumo — ${rotuloCiclo(ciclo)}`, ciclo)}
@@ -136,13 +126,6 @@ async function renderCiclo(
       <p><strong>Saldo do ciclo (só este mês): ${formatBRL(resumoTipado?.saldo)}</strong></p>
       <p>Realizado: ${formatBRL((resumoTipado?.receitas_realizadas ?? 0) - (resumoTipado?.despesas_realizadas ?? 0))}</p>
       <p>Previsto: ${formatBRL((resumoTipado?.receitas_previstas ?? 0) - (resumoTipado?.despesas_previstas ?? 0))}</p>
-      ${
-        guardado || aGuardar || resgatado
-          ? `<p class="msg">Poupança neste mês: guardado ${formatBRL(guardado)}${
-              aGuardar ? `, a guardar ${formatBRL(aGuardar)}` : ''}${
-              resgatado ? `, resgatado ${formatBRL(resgatado)}` : ''} (já dentro de receitas e despesas)</p>`
-          : ''
-      }
       ${
         saldoAcumulado != null
           ? `<p class="acumulado"><strong>Saldo acumulado até aqui: ${formatBRL(saldoAcumulado)}</strong></p>`
@@ -191,8 +174,6 @@ function renderSaldoReal(s: SaldoReal | null): string {
                 s.data_ref)}): uma diferença pequena é normal.</p>`
             : ''
       }
-      <p class="msg">O saldo de cada banco é o da última atualização dele (uma vez por dia); o que passou pela conta
-        depois disso aparece na próxima.</p>
       <details>
         <summary>Contas somadas (sem a poupança e sem cartões)</summary>
         <ul>${s.contas.map((c) => `<li>${esc(c.banco)} (${formatData(c.data)}): ${formatBRL(c.saldo)}</li>`).join('')}</ul>
@@ -227,14 +208,11 @@ function ligarUsarSaldo(page: HTMLElement, s: SaldoReal | null): void {
   });
 }
 
+// Todas as categorias com gasto. As 8 maiores levam as cores da paleta; da
+// nona em diante, cinza (a paleta nao cicla: cor repetida sugeriria a mesma
+// categoria). O nome ao lado identifica cada barra.
 function renderRankingCategorias(categorias: CategoriaLinha[]): string {
-  const visiveis = categorias.slice(0, MAX_CATEGORIAS_VISIVEIS);
-  const resto = categorias.slice(MAX_CATEGORIAS_VISIVEIS);
-  const linhas = [...visiveis];
-  if (resto.length > 0) {
-    linhas.push({ categoria_nome: 'Outras', total: resto.reduce((s, c) => s + c.total, 0) });
-  }
-
+  const linhas = categorias.map((c) => ({ ...c, total: Number(c.total) }));
   const max = Math.max(...linhas.map((l) => l.total));
 
   return `

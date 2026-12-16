@@ -2535,7 +2535,8 @@ Migration `20261204000001`. Aplicada no v2.
 - **Resumo:** sai o quadro laranja de "saldo negativo previsto" (repetia o
   horizonte e custava uma segunda leitura da previsão, ~1,1 s; `v_alertas`
   continua no banco). Sai o texto de juros abaixo do saldo acumulado (já aparece
-  no horizonte). O ranking mostra 8 categorias antes de "Outras". A previsão é
+  no horizonte). O ranking mostra 8 categorias antes de "Outras" (desde 14.48:
+  todas as categorias com gasto no mês). A previsão é
   lida em paralelo com o mês.
 - Ainda ~1,1 s: `v_previsao` e `v_saldo_acumulado` (aceitável por ora).
 
@@ -2700,7 +2701,7 @@ Migrations `20261206000001_parcelamentos_e_valores_fixos` e
   transações ligadas a ele.
 - **Valores fixos na Configuração [decidido].** Salário, descontos de folha
   (ex.: vale), assinaturas e contas (`recorrentes`): editar valor, descrição, categoria e dia; criar novo;
-  encerrar; retomar.
+  encerrar; retomar. (Desde 14.48: pausar/reativar, início e último mês editáveis.)
   - **Mudar o valor vale "a partir de" um mês** (`alterar_valor_recorrente`):
     os meses anteriores sem valor próprio ganham uma execução `previsto` com o
     valor antigo (exatamente o que a tela já mostrava), então histórico, Resumo
@@ -3200,3 +3201,44 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
   acompanhado (a confirmar na próxima aplicação real).
 - Testes: `26_cofrinho_poupanca` (31); 388 no total, todos passando no teste,
   com a migration aplicada do zero (cópia do oficial de 16/12/2026).
+
+### 14.48 Resumo mais limpo e valores fixos com pausa e período (16/12/2026) [no ambiente de testes]
+
+- **Resumo:** saem o texto "O saldo de cada banco é o da última atualização
+  dele..." (explicação de funcionamento) e a linha "Poupança neste mês" (a aba
+  Poupança já mostra). "Gastos por categoria" mostra **todas** as categorias
+  com gasto no mês (antes, as 8 maiores e "Outras"); as 8 maiores levam as cores
+  da paleta, as demais ficam em cinza (a paleta não cicla). Guardar/Resgate
+  continuam fora do ranking.
+- **Pausar em vez de desativar [decidido pelo usuário].** Até aqui
+  `recorrentes.ativo = false` (só pelo banco) tirava o valor fixo de todos os
+  meses, inclusive dos já pagos. Agora (`20261216000002_valores_fixos_pausar`):
+  - `v_recorrentes_ciclo` mostra o inativo só nos meses com execução que não
+    seja `previsto` (pago, pendente, cancelado): sai da previsão e do motor, o
+    histórico fica. Um `previsto` gravado (valor antigo guardado por
+    `alterar_valor_recorrente`) não segura o pausado na previsão.
+  - `recorrentes.pausado_em` (mês da pausa) e `pausar_recorrente(id, ativo)`.
+    Reativar: os meses pausados sem registro (ou só com `previsto` gravado, sem
+    transação do banco) viram `cancelado` (não voltam como previstos); do mês
+    atual em diante volta a prever. Pausados antes desta
+    mudança contam desde o mês seguinte ao último pago.
+  - Os 5 inativos que já existiam voltaram com seus 20 pagamentos antigos aos
+    meses passados (mai/2025 a nov/2026). Nenhum estava ligado a transação do
+    banco nem depois do último saldo registrado: saldo real × esperado e
+    previsão não mudaram (conferido com a cópia do oficial).
+- **Início e último mês editáveis** na Configuração:
+  `alterar_inicio_recorrente(id, mês)` recusa começar depois de um mês já pago
+  ou ligado ao banco; `alterar_fim_recorrente(id, primeiro mês sem ele)` usa as
+  regras de `encerrar_recorrente`, e `null` tira o fim. Reabrir um encerrado
+  até o mês atual ou depois (ou sem fim) marca como `cancelado` os meses entre
+  o fim antigo e o mês atual; estender o fim só no passado deixa esses meses
+  como previstos, igual ao início. A tela confere tudo antes de gravar e, se o
+  início novo passa do fim atual, grava o fim primeiro. Na tela,
+  "Começa em" e "Último mês (vazio = sem data para acabar)" substituem
+  "Encerrar" e "Tirar o fim".
+- **Tela:** ativos (Entradas/Saídas), "Pausados" e "Encerrados"; cada item tem
+  Editar e Pausar/Reativar (com confirmação).
+- Testes: `27_valores_fixos_pausar` (31); 419 no total, todos passando no
+  teste. Revisão em dois eixos (banco e app) com verificação: corrigidos os 7
+  achados confirmados (previsto gravado em pausado, ordem e conferência do
+  formulário, extensão do fim no passado, teste da guarda do mês pago).
