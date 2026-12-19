@@ -17,6 +17,9 @@
 >
 > Este repositório é **público**. Este documento lista **nomes** de segredos,
 > onde ficam e para que servem — **nunca valores**. Cada pessoa tem os seus.
+>
+> Atualizado em 19/12/2026 (até 14.48). App montado antes disso: veja 0.8,
+> que lista o que trazer e em que ordem.
 
 ### 0.1 Arquitetura atual
 
@@ -169,8 +172,12 @@ mesmo projeto.
 13. **GitHub**: Pages com Source = GitHub Actions; os secrets de 0.3. Um push
     no `main` publica o app; o keepalive roda todo dia.
 14. **Primeiro uso** (no app): Configuração (dias de fechamento e vencimento,
-    horizonte, juros do cheque especial, rendimento da poupança, categorias,
-    valores fixos, saldo de hoje), notificações (Ativar e Testar).
+    horizonte, juros do cheque especial, categorias, valores fixos, saldo de
+    hoje), notificações (Ativar e Testar). **Poupança** só depois da primeira
+    sincronização: em Configuração › Poupança, escolha a conta poupança ou o
+    cofrinho e o % do CDI (se for cofrinho a % do CDI, vale a taxa do banco);
+    salve e sincronize de novo, porque os movimentos do cofrinho só são lidos
+    depois que ele é a poupança.
 15. **Rotina**: backup antes de toda mudança no banco (seção 0.7); renovar a
     autorização do Meu Pluggy antes de 1 ano.
 
@@ -194,7 +201,8 @@ pessoa antes de rodar as migrations no projeto dela:
   percentuais ou valores fixos, sem tabela progressiva: para aposentado,
   autônomo ou estagiário a folha pode ficar vazia (o motor tolera).
 - **Taxas** — juros do cheque especial (padrão 8,965% a.m.) e rendimento da
-  poupança (padrão 0,5% a.m.): ajustáveis na Configuração.
+  poupança em **% do CDI** (padrão 100%; 14.46), ajustáveis na Configuração.
+  Cofrinho atrelado ao CDI ignora esse campo e usa a taxa do banco (14.47).
 - **Conta poupança** — a migration `20261211000001` marca a poupança pelo
   nome do banco (`Bradesco`, decisão deste dono) e só aceita uma por pessoa.
   Num projeto novo a marcação não acha nada (a migration roda antes da
@@ -237,6 +245,9 @@ pessoa antes de rodar as migrations no projeto dela:
   implementada.
 - **Criptografia da descrição** (seção 2, Fase 2): adiada; as descrições das
   transações ficam em claro no banco (protegidas por RLS + MFA).
+- **Uma poupança só** por pessoa (conta poupança ou um cofrinho). Dinheiro
+  guardado em outro cofrinho não entra na aba Poupança nem no "Saldo de hoje"
+  (14.47).
 
 ### 0.7 Rotina de mudanças (vale para todos os apps)
 
@@ -252,6 +263,104 @@ pessoa antes de rodar as migrations no projeto dela:
    merge de `teste` em `main` (publica o app).
 5. Nunca imprimir segredos; scripts mostram só contagens; dados de teste são
    fictícios (o repositório é público).
+
+### 0.8 Atualizar um app já montado (melhorias de 15 a 16/12/2026)
+
+Para quem montou o app a partir do `main` de 13/12/2026 (último item 14.45,
+commit `aa296a0`, última migration `20261213000001_duplicadas_pluggy`).
+Confira na pasta `supabase/migrations` do app da pessoa: se faltar alguma
+migration mais antiga deste repositório, traga também (sempre em ordem).
+
+**O que muda para a pessoa:**
+
+| Item | Melhoria | Detalhes |
+|---|---|---|
+| 14.46 | Poupança rende em **% do CDI**, com o CDI de cada dia útil lido do Banco Central | sai a taxa fixa ao mês; a aba Poupança mostra o CDI e avisa se ele parar de atualizar |
+| 14.47 | **Cofrinho/caixinha** (investimento do banco digital) pode ser a poupança | lido de `GET /investments` da Pluggy; usa a taxa do banco quando é % do CDI |
+| 14.48 | **Resumo mais limpo** e **valores fixos** pausáveis e editáveis | todas as categorias com gasto no Resumo; pausar/reativar mantendo o histórico; início e último mês editáveis |
+
+**Arquivos (15).** Tudo em `app/`, `supabase/` e `scripts/`. Para ver o que
+mudou: `git diff aa296a0 main -- app supabase scripts`.
+- Migrations novas: `20261215000001_poupanca_cdi`,
+  `20261216000001_cofrinho_investimentos`,
+  `20261216000002_valores_fixos_pausar`.
+- Função: `supabase/functions/pluggy-sync/index.ts`.
+- Telas: `app/src/pages/configuracao.ts`, `poupanca.ts`, `resumo.ts`,
+  `revisar.ts`, `valoresFixos.ts`.
+- Testes: novos `26_cofrinho_poupanca` e `27_valores_fixos_pausar`; ajustados
+  `05_privilegios`, `23_poupanca_e_saldo_real`, `24_poupanca_rendimento`.
+- `scripts/copiar-oficial-para-teste.ps1`: ajuste temporário da coluna antiga
+  `taxa_poupanca` (inofensivo depois de publicado).
+
+**Como trazer sem perder a personalização (0.5).** Não copie os arquivos por
+cima: a função e as telas podem ter nome do app, títulos de notificação ou
+regras ajustadas para a pessoa. Gere um patch neste repositório e aplique no
+dela com junção de três vias:
+`git diff aa296a0 main -- app supabase scripts > melhorias.patch` e, no
+repositório da pessoa, `git apply -3 melhorias.patch`. Resolva os conflitos
+mantendo o que for dela, e apague o patch (fica fora do git). As migrations e
+os testes novos não conflitam: são arquivos novos.
+
+**Antes de aplicar (no projeto de testes da pessoa, depois no oficial):**
+1. **Valores fixos inativos.** A 14.48 faz os inativos voltarem a mostrar os
+   pagamentos antigos nos meses passados. Confira se algum desses pagamentos
+   está ligado a transação do banco ou cai depois do último saldo registrado
+   (aí o saldo esperado mudaria). Faça a conferência só com contagens, por
+   exemplo: execuções `pago` de recorrentes com `ativo = false`, e quantas têm
+   transação com `vinculo_tipo = 'execucao'`. Se houver, mostre à pessoa antes.
+   O cabeçalho da migration cita a conferência feita neste app (16/12/2026):
+   ela não vale para os outros.
+2. **Taxa da poupança.** `20261215000001` apaga `config.taxa_poupanca`.
+   Anote o rendimento que a pessoa usava, para traduzir em % do CDI.
+3. **Ordem obrigatória:** migrations (`db push`) e `test db` **antes** de
+   publicar a função. A função nova grava em `cdi_diario` e contas
+   `INVESTMENT`, que só existem depois das migrations. O app antigo continua
+   funcionando com o banco novo até o merge no `main`.
+
+**Publicação (seguindo 0.7):**
+1. Backup completo do oficial da pessoa.
+2. Copiar migrations, testes e função para a pasta do oficial; `db push
+   --dry-run` (devem aparecer só as 3 migrations); `db push`; `test db`
+   (todos passando).
+3. `functions deploy pluggy-sync --no-verify-jwt`.
+4. Disparar uma sincronização e conferir: `cdi_diario` com cerca de 270 dias,
+   investimentos gravados em `contas_pluggy` (`tipo = 'INVESTMENT'`) e
+   resposta 200 (207 indica falha parcial, ex. `investimentos_erro`).
+5. Merge de `teste` em `main` (publica o app) e aguardar o deploy.
+6. No app, **Configuração › Poupança**: escolher a conta poupança ou o
+   cofrinho, ajustar o % do CDI e **salvar** (a troca recusa se a poupança
+   atual ainda tem saldo).
+7. Sincronizar de novo: os movimentos do cofrinho (janela de 14 dias) só são
+   lidos depois que ele é a poupança. Aplicação vira Guardar, e o lado da conta
+   corrente vira movimentação interna.
+
+**Personalização nova a combinar com a pessoa:** qual é a poupança dela
+(conta poupança, cofrinho ou nenhuma) e o % do CDI; quais valores fixos
+inativos ela quer ver como pausados. Na tela de Valores fixos, o botão
+Pausar faz isso.
+
+### 0.9 Verificar a saúde do app
+
+Rotina de conferência (somente leitura, só contagens e datas, nunca valores
+ou descrições). No SQL, dentro de `begin read only; ... rollback;`:
+- **Sincronização:** `cron.job` (jobs ativos), `cron.job_run_details`
+  (últimas execuções `succeeded`) e `net._http_response` (status 200; o
+  histórico é limpo por um job, então só aparecem as mais recentes).
+- **Conexões:** `conexoes_pluggy` (status `UPDATED`, `verificada_em` do último
+  horário, `consentimento_expira_em` para renovar antes de 1 ano).
+- **Dados chegando:** a data mais recente de `transacoes_bancarias` por banco e
+  tipo, e as datas em que cada saldo mudou em `historico_saldos`. Se não entram
+  transações mas o saldo também não muda, não houve movimento (não é defeito).
+  Se o saldo muda sem transações, confira direto na Pluggy com um script
+  somente leitura.
+- **CDI:** `max(data)` de `cdi_diario` (até 2 dias úteis de atraso é normal).
+- **Contas:** `v_saldo_real.diferenca` estável e `v_poupanca` com a poupança
+  certa.
+- **Site:** o endereço do Pages responde 200; o keepalive e o deploy aparecem
+  com sucesso em Actions.
+- **Pluggy:** a API de transações é `GET /v2/transactions` (paginação por
+  cursor); o antigo `GET /transactions` responde **410** desde dez/2026.
+  Scripts locais devem usar o novo.
 
 ---
 
