@@ -235,8 +235,11 @@ function montarForm(
     botoes.forEach((b) => (b.disabled = true));
 
     // Valor igual ao que ja vale no mes escolhido: nao cria versao.
+    // Excecao: ha valor marcado para depois e so se repetiu o atual, ou seja,
+    // a mudanca marcada deve sair (trocar so a descricao nao mexe nela).
     const vigente = vs?.find((y) => cobre(y, x));
-    const igual = !!vigente && (vigente.percentual ?? null) === percentual && (vigente.valor_fixo ?? null) === fixo;
+    const desmarcar = descricao === v?.descricao && !!vs?.some((y) => !!y.primeiro_ciclo && y.primeiro_ciclo > x);
+    const igual = !desmarcar && !!vigente && (vigente.percentual ?? null) === percentual && (vigente.valor_fixo ?? null) === fixo;
     if (!igual) {
       const { error } = await supabase.rpc('salvar_desconto', {
         p_id: v?.id ?? null, p_descricao: descricao, p_percentual: percentual, p_valor_fixo: fixo, p_a_partir: x,

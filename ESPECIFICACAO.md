@@ -18,7 +18,7 @@
 > Este repositório é **público**. Este documento lista **nomes** de segredos,
 > onde ficam e para que servem — **nunca valores**. Cada pessoa tem os seus.
 >
-> Atualizado em 19/12/2026 (até 14.48). App montado antes disso: veja 0.8,
+> Atualizado em 29/12/2026 (até 14.51). App montado antes disso: veja 0.8,
 > que lista o que trazer e em que ordem.
 
 ### 0.1 Arquitetura atual
@@ -264,7 +264,7 @@ pessoa antes de rodar as migrations no projeto dela:
 5. Nunca imprimir segredos; scripts mostram só contagens; dados de teste são
    fictícios (o repositório é público).
 
-### 0.8 Atualizar um app já montado (melhorias de 15 a 16/12/2026)
+### 0.8 Atualizar um app já montado (melhorias de 15 a 29/12/2026)
 
 Para quem montou o app a partir do `main` de 13/12/2026 (último item 14.45,
 commit `aa296a0`, última migration `20261213000001_duplicadas_pluggy`).
@@ -279,8 +279,8 @@ migration mais antiga deste repositório, traga também (sempre em ordem).
 | 14.47 | **Cofrinho/caixinha** (investimento do banco digital) pode ser a poupança | lido de `GET /investments` da Pluggy; usa a taxa do banco quando é % do CDI |
 | 14.48 | **Resumo mais limpo** e **valores fixos** pausáveis e editáveis | todas as categorias com gasto no Resumo; pausar/reativar mantendo o histórico; início e último mês editáveis |
 
-**Arquivos (15).** Tudo em `app/`, `supabase/` e `scripts/`. Para ver o que
-mudou: `git diff aa296a0 main -- app supabase scripts`.
+**Primeiro pacote (14.46 a 14.48): arquivos (15).** Tudo em `app/`, `supabase/` e `scripts/`. Para ver o que
+mudou: `git diff aa296a0 3953756 -- app supabase scripts`.
 - Migrations novas: `20261215000001_poupanca_cdi`,
   `20261216000001_cofrinho_investimentos`,
   `20261216000002_valores_fixos_pausar`.
@@ -296,7 +296,7 @@ mudou: `git diff aa296a0 main -- app supabase scripts`.
 cima: a função e as telas podem ter nome do app, títulos de notificação ou
 regras ajustadas para a pessoa. Gere um patch neste repositório e aplique no
 dela com junção de três vias:
-`git diff aa296a0 main -- app supabase scripts > melhorias.patch` e, no
+`git diff aa296a0 3953756 -- app supabase scripts > melhorias.patch` e, no
 repositório da pessoa, `git apply -3 melhorias.patch`. Resolva os conflitos
 mantendo o que for dela, e apague o patch (fica fora do git). As migrations e
 os testes novos não conflitam: são arquivos novos.
@@ -333,6 +333,35 @@ os testes novos não conflitam: são arquivos novos.
 7. Sincronizar de novo: os movimentos do cofrinho (janela de 14 dias) só são
    lidos depois que ele é a poupança. Aplicação vira Guardar, e o lado da conta
    corrente vira movimentação interna.
+
+**Segundo pacote: melhorias de 29/12/2026 (14.49 a 14.51).** Vem depois do
+primeiro; traga na mesma ordem. Para ver só este pacote: `git diff 3953756
+main -- app supabase` (3953756 é o código da 14.48).
+
+| Item | Melhoria | Detalhes |
+|---|---|---|
+| 14.49 | **Descontos em folha** (INSS, planos, seguro) editáveis em Configuração, a partir de um mês | meses já pagos não mudam |
+| 14.50 | **Cofrinho líquido de IOF e IR**, no saldo e na previsão | acaba a diferença com o app do banco |
+| 14.51 | Linha **"Com a poupança"** no Resumo | saldo acumulado + poupança |
+
+- Migrations: `20261229000001_descontos_vigencia`,
+  `20261229000002_poupanca_impostos`,
+  `20261229000003_revisar_sem_tipo_de_operacao`,
+  `20261229000004_saldo_com_poupanca`.
+- Função: `pluggy-sync/index.ts`. Telas: `descontos.ts` (nova),
+  `configuracao.ts`, `poupanca.ts`, `resumo.ts`. Testes: novos
+  `28_descontos_vigencia` e `29_poupanca_impostos`; ajustado
+  `23_poupanca_e_saldo_real`.
+- **Antes de aplicar:** veja se algum desconto já foi trocado direto no banco
+  depois de um reajuste. Se foi, os meses pagos estão recalculados: ache o
+  valor antigo num backup e, depois das migrations, crie a versão antiga (até o
+  último ciclo pago com ela) e faça a atual começar no ciclo do salário novo.
+  Ciclo não é o mês do pagamento: o salário do fim de dezembro é o de janeiro.
+- **Publicação:** os mesmos passos de "Publicação" acima, com 4 migrations no
+  `--dry-run`. A função nova só depois das migrations (grava colunas novas).
+- **Conferir depois:** líquido esperado de cada mês pago igual ao que caiu no
+  banco; e, após sincronizar, bruto, IOF, IR e líquido do cofrinho iguais aos
+  do app do banco (até 1 centavo).
 
 **Personalização nova a combinar com a pessoa:** qual é a poupança dela
 (conta poupança, cofrinho ou nenhuma) e o % do CDI; quais valores fixos
@@ -3352,7 +3381,7 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
   achados confirmados (previsto gravado em pausado, ordem e conferência do
   formulário, extensão do fim no passado, teste da guarda do mês pago).
 
-### 14.49 Descontos em folha com vigência (29/12/2026) [no ambiente de testes]
+### 14.49 Descontos em folha com vigência (29/12/2026) [publicado no oficial em 29/12/2026]
 
 - **Problema:** o INSS e os outros descontos só mudavam direto no banco, e a
   tabela tinha um valor só. No reajuste, o valor novo recalculou também os
@@ -3372,9 +3401,13 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
   primeiro salário ainda não pago.
 - **Não edite o valor direto no banco:** isso volta a mudar os meses passados.
 - **Dados deste dono:** os valores de antes do reajuste saem do backup de
-  16/12/2026, por um script local fora do repositório.
+  16/12/2026, por um script local fora do repositório. O seguro de vida também
+  mudou no reajuste: o valor novo vale do salário novo em diante.
+- **Seguro que acompanha o salário:** se ele for um percentual do salário-base,
+  cadastre como valor fixo mesmo assim quando o bruto varia (horas extras): o
+  percentual do app incide sobre o bruto do mês. Atualize a cada reajuste.
 
-### 14.50 Cofrinho líquido de IOF e imposto de renda (29/12/2026) [no ambiente de testes]
+### 14.50 Cofrinho líquido de IOF e imposto de renda (29/12/2026) [publicado no oficial em 29/12/2026]
 
 - **Problema:** o saldo que o banco mostra no cofrinho (CDB/RDB) já vem sem os
   impostos de um resgate no dia; o app esperava o rendimento bruto. A
@@ -3400,7 +3433,7 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
 - **A confirmar:** a ordem de consumo num resgate parcial (o app supõe o mais
   antigo primeiro) e se uma aplicação nova chega como outro título.
 
-### 14.51 Resumo: saldo acumulado com a poupança (29/12/2026) [no ambiente de testes]
+### 14.51 Resumo: saldo acumulado com a poupança (29/12/2026) [publicado no oficial em 29/12/2026]
 
 - Linha "Com a poupança" abaixo do saldo acumulado
   (`20261229000004_saldo_com_poupanca`, view `v_saldo_com_poupanca`): do mês
