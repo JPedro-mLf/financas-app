@@ -26,6 +26,13 @@ type Poupanca = {
   saldo_hoje_estimado: number | null;
   tipo_conta: 'BANK' | 'INVESTMENT';
   percentual_do_banco: boolean;
+  // Cofrinho (14.50): os saldos sao liquidos de IOF e IR.
+  tributado: boolean;
+  saldo_bruto: number | null;
+  imposto_ir: number | null;
+  imposto_iof: number | null;
+  imposto_estimado: number | null;
+  iof_zera_em: string | null;
 };
 
 type Previsao = {
@@ -35,6 +42,7 @@ type Previsao = {
   resgate_previsto: number;
   rendimento_previsto: number;
   saldo_previsto: number;
+  imposto_se_resgatar: number;
 };
 
 type Movimento = {
@@ -80,7 +88,7 @@ export async function renderPoupanca(page: HTMLElement): Promise<void> {
       .select(
         'banco, data_saldo, saldo_real, data_inicio, saldo_inicio, guardado, resgatado, saldo_esperado, diferenca, ' +
           'percentual_cdi, cdi_data, cdi_anual, cdi_mensal, rendimento_estimado, saldo_hoje_estimado, ' +
-          'tipo_conta, percentual_do_banco',
+          'tipo_conta, percentual_do_banco, tributado, saldo_bruto, imposto_ir, imposto_iof, imposto_estimado, iof_zera_em',
       )
       .maybeSingle(),
     supabase.from('contas_pluggy').select('conta_pluggy_id').eq('eh_poupanca', true).maybeSingle(),
@@ -122,7 +130,7 @@ export async function renderPoupanca(page: HTMLElement): Promise<void> {
       .limit(12),
     supabase
       .from('v_poupanca_projecao')
-      .select('ciclo, data_fim, guardar_previsto, resgate_previsto, rendimento_previsto, saldo_previsto')
+      .select('ciclo, data_fim, guardar_previsto, resgate_previsto, rendimento_previsto, saldo_previsto, imposto_se_resgatar')
       .order('ciclo', { ascending: true }),
   ]);
   if (movRes.error || extratoRes.error || fotosRes.error || prevRes.error) {
@@ -162,6 +170,7 @@ function renderSaldo(p: Poupanca): string {
     <section class="cartao">
       <h2>Saldo</h2>
       <p>No banco (${esc(nomeDaPoupanca(p))}, ${formatData(p.data_saldo)}): <strong>${formatBRL(p.saldo_real)}</strong></p>
+      ${renderImpostos(p)}
       ${
         p.data_saldo !== todayISO() && p.saldo_hoje_estimado != null
           ? `<p>Estimado para hoje: <strong>${formatBRL(p.saldo_hoje_estimado)}</strong></p>
@@ -174,19 +183,37 @@ function renderSaldo(p: Poupanca): string {
           : `<p>Esperado pelo app em ${formatData(p.data_saldo)}: ${formatBRL(p.saldo_esperado)}</p>
       <p class="msg">Saldo em ${formatData(p.data_inicio!)} (${formatBRL(p.saldo_inicio)})
         + entrou ${formatBRL(p.guardado)} − saiu ${formatBRL(p.resgatado)}
-        ${temTaxa ? `+ rendimento estimado ${formatBRL(p.rendimento_estimado)} (${descreverTaxa(p)})` : `(${semRendimento(p)})`}.</p>
+        ${temTaxa ? `+ rendimento ${p.tributado ? 'líquido ' : ''}estimado ${formatBRL(p.rendimento_estimado)} (${descreverTaxa(p)})` : `(${semRendimento(p)})`}.</p>
       <p class="acumulado"><strong>Diferença: ${formatBRL(dif)}</strong></p>
       <p class="msg">${
         dif === 0
           ? 'O saldo do banco bate com o que o app esperava.'
           : temTaxa
             ? p.percentual_do_banco
-              ? 'A diferença é o rendimento acima ou abaixo do estimado (por exemplo, imposto de renda descontado num resgate), ou algo que entrou ou saiu sem ser Guardar ou Resgate.'
+              ? 'IOF e imposto de renda já estão descontados no esperado. Poucos centavos são arredondamento do banco ou um dia de atraso no saldo; mais que isso, algo entrou ou saiu sem ser Guardar ou Resgate.'
               : 'A diferença é o rendimento acima ou abaixo do percentual do CDI informado, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate. Se ela crescer sempre no mesmo sentido, ajuste o percentual em Configuração.'
             : 'A diferença é o rendimento, ou algo que entrou ou saiu da poupança sem ser Guardar ou Resgate.'
       }</p>`
       }
     </section>`;
+}
+
+// Impostos do cofrinho (14.50): o que o banco informa; sem isso, a estimativa.
+function renderImpostos(p: Poupanca): string {
+  if (!p.tributado || Number(p.saldo_real) <= 0) return '';
+  const doBanco = p.saldo_bruto != null && p.imposto_ir != null && p.imposto_iof != null;
+  return `
+    <p class="msg">Já sem os impostos de um resgate hoje. ${
+      doBanco
+        ? `Bruto ${formatBRL(p.saldo_bruto)} − IOF ${formatBRL(p.imposto_iof)} − imposto de renda ${formatBRL(p.imposto_ir)}.`
+        : `Imposto estimado: ${formatBRL(p.imposto_estimado)}.`
+    }</p>
+    ${
+      p.iof_zera_em
+        ? `<p class="msg">O IOF cai todo dia e zera em ${formatData(p.iof_zera_em)}, 30 dias depois da aplicação mais
+            recente. O imposto de renda vai de 22,5% a 15% do rendimento, conforme o prazo.</p>`
+        : ''
+    }`;
 }
 
 // "cofrinho do Nubank" ou "Bradesco".
@@ -245,7 +272,7 @@ function renderPrevisao(p: Poupanca, previsao: Previsao[]): string {
       <p class="msg">Parte do saldo do banco em ${formatData(p.data_saldo!)} e soma os Guardar/Resgate previstos
         e o rendimento (${Number(p.percentual_cdi ?? 0) > 0 && p.cdi_data != null ? descreverTaxa(p) : semRendimento(p)}).
         Para os dias à frente vale o último CDI publicado. A cada leitura nova do banco, a previsão recomeça
-        do saldo real.</p>
+        do saldo real.${p.tributado ? ' Valores já sem IOF e imposto de renda; "imposto" é o que seria cobrado se resgatasse tudo no fim do mês.' : ''}</p>
       <ul class="lista-resumida">${previsao.map((m) => `
         <li>
           <span class="resumo-descricao">${esc(rotuloCiclo(m.ciclo))} · fim em ${formatData(m.data_fim)}</span>
@@ -254,6 +281,7 @@ function renderPrevisao(p: Poupanca, previsao: Previsao[]): string {
               Number(m.guardar_previsto) > 0 ? `guardar ${formatBRL(m.guardar_previsto)}` : '',
               Number(m.resgate_previsto) > 0 ? `resgate ${formatBRL(m.resgate_previsto)}` : '',
               `rende ${formatBRL(m.rendimento_previsto)}`,
+              Number(m.imposto_se_resgatar) > 0 ? `imposto ${formatBRL(m.imposto_se_resgatar)}` : '',
             ].filter(Boolean).join(' · ')}</span>
             <strong>${formatBRL(m.saldo_previsto)}</strong>
           </div>

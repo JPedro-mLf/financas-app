@@ -498,16 +498,25 @@ Deno.serve(async (req) => {
             if (!simular) {
               const { taxa, indexador } = taxaDoInvestimento(v);
               const saldo = typeof v.balance === 'number' && Number.isFinite(v.balance) ? v.balance : null;
+              // 14.50: `balance` ja vem sem IR (`taxes`) e IOF (`taxes2`);
+              // `amount` e o bruto.
+              const valorOuNulo = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
+              const aplicado = v.purchaseDate ?? v.issueDate;
               await sql`
                 insert into contas_pluggy (user_id, conta_pluggy_id, item_id, banco, tipo, subtipo, saldo, saldo_em,
-                                           taxa, indexador, situacao, vencimento)
+                                           taxa, indexador, situacao, vencimento,
+                                           saldo_bruto, imposto_ir, imposto_iof, aplicado_em)
                 values (${uid}, ${v.id}, ${itemId}, ${banco}, 'INVESTMENT', ${v.subtype ?? v.type ?? null}, ${saldo}, now(),
                         ${taxa}, ${indexador}, ${typeof v.status === 'string' ? v.status.slice(0, 30) : null},
-                        ${typeof v.dueDate === 'string' ? v.dueDate.slice(0, 10) : null})
+                        ${typeof v.dueDate === 'string' ? v.dueDate.slice(0, 10) : null},
+                        ${valorOuNulo(v.amount)}, ${valorOuNulo(v.taxes)}, ${valorOuNulo(v.taxes2)},
+                        ${typeof aplicado === 'string' ? aplicado.slice(0, 10) : null})
                 on conflict (user_id, conta_pluggy_id) do update
                   set saldo = excluded.saldo, saldo_em = now(), subtipo = excluded.subtipo,
                       taxa = excluded.taxa, indexador = excluded.indexador,
-                      situacao = excluded.situacao, vencimento = excluded.vencimento
+                      situacao = excluded.situacao, vencimento = excluded.vencimento,
+                      saldo_bruto = excluded.saldo_bruto, imposto_ir = excluded.imposto_ir,
+                      imposto_iof = excluded.imposto_iof, aplicado_em = excluded.aplicado_em
                   where contas_pluggy.tipo = 'INVESTMENT'`;
               if (saldo !== null) {
                 await sql`

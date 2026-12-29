@@ -136,7 +136,7 @@ select is(pg_temp.lancado('23000000-0000-0000-0000-000000000011'), 'despesa/guar
 -- sai do disponivel se contar (-55). (A compra sem tipo de operacao tem
 -- conta_no_saldo nulo e fica fora dos dois totais, como antes.)
 select is((select valor_fora_do_saldo from v_resumo_banco where user_id = 'aaaa2323-0000-0000-0000-000000000001'),
-  -455.00, 'fora do saldo com o sinal da corrente para a poupanca');
+  -478.47, 'fora do saldo com o sinal da corrente para a poupanca (inclui a compra sem tipo de operacao)');
 
 -- Fotos de saldo.
 insert into historico_saldos (user_id, conta_pluggy_id, data, saldo, dado_em) values
