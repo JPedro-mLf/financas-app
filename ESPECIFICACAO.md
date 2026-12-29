@@ -3351,3 +3351,63 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
   teste. Revisão em dois eixos (banco e app) com verificação: corrigidos os 7
   achados confirmados (previsto gravado em pausado, ordem e conferência do
   formulário, extensão do fim no passado, teste da guarda do mês pago).
+
+### 14.49 Descontos em folha com vigência (29/12/2026) [no ambiente de testes]
+
+- **Problema:** o INSS e os outros descontos só mudavam direto no banco, e a
+  tabela tinha um valor só. No reajuste, o valor novo recalculou também os
+  meses já pagos: o bruto deles tinha sido calculado com o percentual antigo e
+  bruto − descontos deixou de dar o líquido do banco.
+- **Migration `20261229000001_descontos_vigencia`:** cada linha de
+  `descontos_folha` é uma versão, de `primeiro_ciclo` a `ultimo_ciclo` (null =
+  sem limite); as versões do mesmo desconto têm o mesmo `serie_id`. Usam o
+  período: `v_descontos_ciclo`, `liquido_esperado`, `bruto_do_liquido` e
+  `descontos_sobre(uid, bruto, ciclo)`.
+- **`salvar_desconto(id, descrição, percentual, valor, a partir de)`** cria,
+  muda ou encerra (sem valor). Mês já pago pelo banco: se o bruto guardado
+  fechava com o líquido, é refeito com o desconto novo e o líquido continua
+  igual; bruto ajustado à mão não é tocado.
+- **Tela (`app/src/pages/descontos.ts`):** editar, criar, encerrar, valores
+  anteriores e o líquido previsto do próximo salário. O mês sugerido é o do
+  primeiro salário ainda não pago.
+- **Não edite o valor direto no banco:** isso volta a mudar os meses passados.
+- **Dados deste dono:** os valores de antes do reajuste saem do backup de
+  16/12/2026, por um script local fora do repositório.
+
+### 14.50 Cofrinho líquido de IOF e imposto de renda (29/12/2026) [no ambiente de testes]
+
+- **Problema:** o saldo que o banco mostra no cofrinho (CDB/RDB) já vem sem os
+  impostos de um resgate no dia; o app esperava o rendimento bruto. A
+  "diferença" era só imposto, e não é fixa: o IOF vai de 96% do rendimento no
+  1º dia a zero no 30º, e o IR (sobre o que sobra do IOF), de 22,5% (até 180
+  dias) a 20%, 17,5% e 15% (mais de 720).
+- **Migration `20261229000002_poupanca_impostos`:** o imposto conta por
+  aplicação. O saldo vira uma lista de lotes (dia, valor); aplicação abre um
+  lote, resgate consome os mais antigos primeiro, pelo líquido
+  (`lotes_aplicar`, `fator_liquido`, `poupanca_lotes`). Toda previsão parte dos
+  lotes ajustados ao saldo do banco. Conta poupança, LCI, LCA, CRI e CRA são
+  isentas: mesmo resultado de antes.
+- **Feriados bancários** (`feriados_bancarios`): dias futuros de feriado não
+  rendem mais na previsão.
+- **Pluggy:** `amount` = bruto, `taxes` = IR, `taxes2` = IOF, `balance` =
+  líquido. A `pluggy-sync` grava `saldo_bruto`, `imposto_ir`, `imposto_iof` e
+  `aplicado_em` em `contas_pluggy`.
+- **Conferência:** no 15º dia, bruto e líquido calculados iguais aos do app do
+  banco, ao centavo; imposto total com 1 centavo de arredondamento.
+- **Desempenho:** os CTEs de `v_poupanca_projecao` são `materialized`. Sem
+  isso, a view relia `v_fluxo` a cada mês do horizonte e estourava o limite de
+  8 s do app. O teste 29 cobre isso.
+- **A confirmar:** a ordem de consumo num resgate parcial (o app supõe o mais
+  antigo primeiro) e se uma aplicação nova chega como outro título.
+
+### 14.51 Resumo: saldo acumulado com a poupança (29/12/2026) [no ambiente de testes]
+
+- Linha "Com a poupança" abaixo do saldo acumulado
+  (`20261229000004_saldo_com_poupanca`, view `v_saldo_com_poupanca`): do mês
+  atual em diante, soma a previsão líquida da poupança no fim do mês; em mês
+  fechado, a última foto do saldo dela. Sem poupança ou antes da primeira foto,
+  a linha não aparece.
+- Junto, `20261229000003`: transação sem tipo de operação entra no total "fora
+  do saldo" da fila de revisão (antes ficava fora dos dois totais).
+- Testes: `28_descontos_vigencia` (27) e `29_poupanca_impostos` (42); 488 no
+  total.

@@ -91,7 +91,7 @@ async function renderCiclo(
     painelFixo,
     painelSaldo,
     supabase.from('v_resumo_ciclo').select('*').eq('ciclo', ciclo).maybeSingle(),
-    supabase.from('v_saldo_acumulado').select('saldo_acumulado').eq('ciclo', ciclo).maybeSingle(),
+    supabase.from('v_saldo_com_poupanca').select('saldo_acumulado, saldo_poupanca, saldo_total').eq('ciclo', ciclo).maybeSingle(),
     supabase
       .from('v_gastos_por_categoria')
       .select('categoria_nome, total, tipo, papel')
@@ -106,7 +106,10 @@ async function renderCiclo(
   }
 
   const resumoTipado = resumoRes.data as ResumoCiclo | null;
-  const acumulado = acumuladoRes.data as { saldo_acumulado: number } | null;
+  // saldo_poupanca nulo: sem poupanca escolhida, ou mes anterior a ela (14.51).
+  const acumulado = acumuladoRes.data as
+    | { saldo_acumulado: number; saldo_poupanca: number | null; saldo_total: number | null }
+    | null;
   const saldoAcumulado = acumulado?.saldo_acumulado;
   const linhasCategoria = (categoriasRes.data ?? []) as CategoriaCiclo[];
   // Guardar/Resgate da poupanca contam no saldo, mas nao sao gasto: ficam
@@ -128,7 +131,12 @@ async function renderCiclo(
       <p>Previsto: ${formatBRL((resumoTipado?.receitas_previstas ?? 0) - (resumoTipado?.despesas_previstas ?? 0))}</p>
       ${
         saldoAcumulado != null
-          ? `<p class="acumulado"><strong>Saldo acumulado até aqui: ${formatBRL(saldoAcumulado)}</strong></p>`
+          ? `<p class="acumulado"><strong>Saldo acumulado até aqui: ${formatBRL(saldoAcumulado)}</strong></p>${
+              acumulado?.saldo_poupanca != null
+                ? `<p><strong>Com a poupança: ${formatBRL(acumulado.saldo_total)}</strong>
+                    <span class="msg">(poupança: ${formatBRL(acumulado.saldo_poupanca)})</span></p>`
+                : ''
+            }`
           : '<p class="msg">Sem saldo acumulado -- registre um saldo apurado em Configuração.</p>'
       }
     </section>

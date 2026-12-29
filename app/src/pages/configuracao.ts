@@ -9,6 +9,7 @@ import {
   testarNotificacao,
   type ResultadoTeste,
 } from '../lib/notificacoes';
+import { montarDescontos } from './descontos';
 import { montarValoresFixos } from './valoresFixos';
 
 type Config = {
@@ -31,7 +32,6 @@ type ContaPoupanca = {
   eh_poupanca: boolean;
 };
 type Categoria = { id: string; nome: string; tipo: 'receita' | 'despesa'; ativa: boolean };
-type Desconto = { id: string; descricao: string; percentual: number | null; valor_fixo: number | null };
 type Ancora = {
   ciclo: string;
   data_apuracao: string | null;
@@ -45,11 +45,10 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
 
   const { data: cicloAtual } = await supabase.rpc('ciclo', { d: todayISO() });
 
-  const [userRes, configRes, categoriasRes, descontosRes, factorsRes, saldoRes, contasRes] = await Promise.all([
+  const [userRes, configRes, categoriasRes, factorsRes, saldoRes, contasRes] = await Promise.all([
     supabase.auth.getUser(),
     supabase.from('config').select('*').maybeSingle(),
     supabase.from('categorias').select('id, nome, tipo, ativa').order('nome'),
-    supabase.from('descontos_folha').select('id, descricao, percentual, valor_fixo').order('descricao'),
     supabase.auth.mfa.listFactors(),
     supabase.from('v_ancora_saldo').select('ciclo, data_apuracao, valor_apurado, pendente, saldo_fim_ciclo').maybeSingle(),
     supabase.from('contas_pluggy')
@@ -61,7 +60,6 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
   const userId = userRes.data.user?.id;
   const config = configRes.data as Config | null;
   const categorias = (categoriasRes.data ?? []) as Categoria[];
-  const descontos = (descontosRes.data ?? []) as Desconto[];
   const mfaAtivo = (factorsRes.data?.totp ?? []).some((f) => f.status === 'verified');
   const ancora = saldoRes.data as Ancora | null;
   // Conta poupanca ou investimento ainda com dinheiro (o resgatado por inteiro
@@ -123,7 +121,8 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
         <p class="msg">Cofrinho atrelado ao CDI usa a taxa informada pelo banco (por exemplo, 115% do CDI) e
           ignora este campo. Para a conta poupança ou investimento sem essa taxa, vale o número daqui: 100 para
           100% do CDI, 115 para 115%. O CDI de cada dia vem do Banco Central na sincronização; o saldo esperado e
-          a previsão da aba Poupança somam esse rendimento (só em dia útil, sem imposto de renda).</p>
+          a previsão da aba Poupança somam esse rendimento (só em dia útil) e, no cofrinho, já descontam o IOF e o
+          imposto de renda.</p>
         <button type="submit">Salvar</button>
         <p class="msg" id="msg-poupanca" hidden></p>
       </form>
@@ -147,18 +146,9 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
       </form>
     </section>
 
-    <section class="cartao">
+    <section class="cartao" id="cartao-descontos">
       <h2>Descontos em folha</h2>
-      <ul>
-        ${descontos.map((d) => `<li>${d.descricao}: ${d.percentual != null ? `${d.percentual}%` : formatBRL(d.valor_fixo)}</li>`).join('') || '<li>Nenhum desconto ainda.</li>'}
-      </ul>
-      <form id="form-desconto" class="form">
-        <label>Descrição<input type="text" name="descricao" required></label>
-        <label>Percentual (%)<input type="number" name="percentual" step="0.0001"></label>
-        <label>ou valor fixo (R$)<input type="number" name="valor_fixo" step="0.01"></label>
-        <button type="submit">Adicionar</button>
-        <p class="msg" id="msg-desconto" hidden></p>
-      </form>
+      <p class="msg">Carregando...</p>
     </section>
 
     <section class="cartao">
@@ -205,7 +195,6 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
   wireConfigForm(page, userId);
   wirePoupancaForm(page, userId, poupancaAtual);
   wireCategoriaForm(page);
-  wireDescontoForm(page);
   wireSaldoForm(page, userId, cicloAtual);
   wireMfaEnroll(page);
 
@@ -218,6 +207,10 @@ export async function renderConfiguracao(page: HTMLElement): Promise<void> {
   const cartaoFixos = page.querySelector<HTMLElement>('#cartao-fixos')!;
   if (cicloAtual) void montarValoresFixos(cartaoFixos, cicloAtual as string, categorias);
   else cartaoFixos.innerHTML = '<h2>Valores fixos</h2><p class="msg erro">Ciclo atual indisponível.</p>';
+
+  const cartaoDescontos = page.querySelector<HTMLElement>('#cartao-descontos')!;
+  if (cicloAtual) void montarDescontos(cartaoDescontos, cicloAtual as string, userId);
+  else cartaoDescontos.innerHTML = '<h2>Descontos em folha</h2><p class="msg erro">Ciclo atual indisponível.</p>';
 
   void montarNotificacoes(page);
 
@@ -458,34 +451,6 @@ function wireCategoriaForm(page: HTMLElement): void {
       msg.className = 'msg erro';
     } else {
       msg.textContent = 'Categoria adicionada. Recarregue a tela para vê-la na lista.';
-      msg.className = 'msg sucesso';
-      form.reset();
-    }
-  });
-}
-
-function wireDescontoForm(page: HTMLElement): void {
-  const form = page.querySelector<HTMLFormElement>('#form-desconto')!;
-  const msg = page.querySelector<HTMLParagraphElement>('#msg-desconto')!;
-
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const dados = new FormData(form);
-    const percentual = dados.get('percentual') ? Number(dados.get('percentual')) : null;
-    const valorFixo = dados.get('valor_fixo') ? Number(dados.get('valor_fixo')) : null;
-
-    const { error } = await supabase.from('descontos_folha').insert({
-      descricao: String(dados.get('descricao')),
-      percentual,
-      valor_fixo: valorFixo,
-    });
-
-    msg.hidden = false;
-    if (error) {
-      msg.textContent = `Erro: ${error.message}`;
-      msg.className = 'msg erro';
-    } else {
-      msg.textContent = 'Desconto adicionado. Recarregue a tela para vê-lo na lista.';
       msg.className = 'msg sucesso';
       form.reset();
     }
