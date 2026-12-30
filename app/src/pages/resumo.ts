@@ -2,6 +2,7 @@ import { supabase } from '../lib/supabaseClient';
 import { esc, formatBRL, formatData, rotuloCiclo, rotuloPeriodo, todayISO } from '../lib/format';
 import { periodoDoCiclo } from '../lib/ciclo';
 import { htmlNavMes, ligarNavMes } from '../lib/navMes';
+import { ligarExtratoCategorias } from './extratoCategoria';
 
 type ResumoCiclo = {
   receitas: number;
@@ -14,7 +15,7 @@ type ResumoCiclo = {
 };
 
 type PrevisaoLinha = { ciclo: string; saldo_projetado: number; juros_cheque_especial?: number };
-type CategoriaLinha = { categoria_nome: string; total: number };
+type CategoriaLinha = { categoria_id: string; categoria_nome: string; total: number };
 type CategoriaCiclo = CategoriaLinha & { tipo: 'receita' | 'despesa'; papel: string | null };
 type SaldoReal = {
   data_ref: string;
@@ -94,7 +95,7 @@ async function renderCiclo(
     supabase.from('v_saldo_com_poupanca').select('saldo_acumulado, saldo_poupanca, saldo_total').eq('ciclo', ciclo).maybeSingle(),
     supabase
       .from('v_gastos_por_categoria')
-      .select('categoria_nome, total, tipo, papel')
+      .select('categoria_id, categoria_nome, total, tipo, papel')
       .eq('ciclo', ciclo)
       .order('total', { ascending: false }),
     periodoDoCiclo(ciclo),
@@ -151,6 +152,7 @@ async function renderCiclo(
 
   ligarNavMes(page, ciclo, (c) => void renderCiclo(page, c, cicloAtual, painelFixo, painelSaldo));
   ligarUsarSaldo(page, saldoReal);
+  ligarExtratoCategorias(page, ciclo);
 }
 
 function renderSaldoReal(s: SaldoReal | null): string {
@@ -218,20 +220,26 @@ function ligarUsarSaldo(page: HTMLElement, s: SaldoReal | null): void {
 
 // Todas as categorias com gasto. As 8 maiores levam as cores da paleta; da
 // nona em diante, cinza (a paleta nao cicla: cor repetida sugeriria a mesma
-// categoria). O nome ao lado identifica cada barra.
+// categoria). O nome ao lado identifica cada barra. Tocar numa categoria abre o
+// extrato dela logo abaixo (extratoCategoria.ts).
 function renderRankingCategorias(categorias: CategoriaLinha[]): string {
   const linhas = categorias.map((c) => ({ ...c, total: Number(c.total) }));
   const max = Math.max(...linhas.map((l) => l.total));
 
   return `
+    <p class="msg">Toque numa categoria para ver os gastos.</p>
     <div class="lista-ranking">
       ${linhas.map((l, i) => `
-        <div class="linha-ranking">
-          <span class="nome">${esc(l.categoria_nome)}</span>
-          <div class="trilha-barra">
-            <div class="barra-preenchida" style="width:${((l.total / max) * 100).toFixed(1)}%; background:${i < CORES_CATEGORIA.length ? CORES_CATEGORIA[i] : COR_OUTRAS}"></div>
-          </div>
-          <span class="valor">${formatBRL(l.total)}</span>
+        <div>
+          <button type="button" class="linha-ranking" data-categoria="${esc(l.categoria_id)}" aria-expanded="false" aria-controls="gastos-${i}">
+            <span class="nome">${esc(l.categoria_nome)}</span>
+            <span class="trilha-barra">
+              <span class="barra-preenchida" style="width:${((l.total / max) * 100).toFixed(1)}%; background:${i < CORES_CATEGORIA.length ? CORES_CATEGORIA[i] : COR_OUTRAS}"></span>
+            </span>
+            <span class="valor">${formatBRL(l.total)}</span>
+            <span class="seta-gastos" aria-hidden="true">&rsaquo;</span>
+          </button>
+          <div id="gastos-${i}" class="gastos-categoria" hidden></div>
         </div>
       `).join('')}
     </div>

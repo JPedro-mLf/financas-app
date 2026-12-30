@@ -3513,3 +3513,20 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
 - **Como medir:** `select sum(length(x::text)) from <view> x`, com o papel
   `authenticated`. Um `count(*)` engana: o Postgres nem calcula as colunas.
 - Testes: `31_resumo_rapido` (8); 500 no total.
+
+### 14.54 Resumo: extrato por categoria (29/12/2026) [no ambiente de testes]
+
+- Tocar numa categoria em "Gastos por categoria" abre, logo abaixo dela, os
+  lançamentos daquela categoria no mês aberto; tocar de novo fecha. Só consulta:
+  editar continua na aba Transações.
+- **Cada linha:** descrição, valor, dia, meio de pagamento e, no crédito, o
+  vencimento da fatura. Selo "Previsto", "Pendente" ou "A revisar" quando for o
+  caso. Do mais recente para o mais antigo; previsto sem dia no topo; valor zero
+  não aparece.
+- **Não pesa no Resumo:** nada é lido ao abrir a aba. O primeiro toque lê o mês
+  inteiro de `v_fluxo` (cerca de 0,14 s no banco e 6 KB) e as outras categorias
+  abrem na hora. Se a leitura falhar, o próximo toque tenta de novo.
+- **A soma bate com o total:** mesmos filtros de `v_gastos_por_categoria`
+  (despesa, não cancelada). Se um dos dois mudar, mude o outro.
+- Só tela: `app/src/pages/extratoCategoria.ts` (nova), `resumo.ts`, `style.css`.
+  Sem migration. Usa a 14.53 para ser rápido.
