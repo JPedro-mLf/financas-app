@@ -372,7 +372,7 @@ main -- app supabase` (3953756 é o código da 14.48).
   banco; e, após sincronizar, bruto, IOF, IR e líquido do cofrinho iguais aos
   do app do banco (até 1 centavo).
 
-**Terceiro pacote: velocidade (14.53) [no ambiente de testes].** Só
+**Terceiro pacote: velocidade (14.53).** Só
 `20261230000001_resumo_rapido` e o teste `31_resumo_rapido`. **Não copie a
 migration num app com regra própria de salário, ciclo, cartão ou saldo de
 hoje:** ela recria `data_recebimento`, `ciclo`, `v_fluxo` e
@@ -3482,7 +3482,7 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
   cadastrados. Cofrinho promocional pode ter teto e condições mensais.
 - Testes: `30_fuso_horario` (4); 492 no total.
 
-### 14.53 Resumo e Poupança mais rápidos (29/12/2026) [no ambiente de testes]
+### 14.53 Resumo e Poupança mais rápidos (29/12/2026) [publicado no oficial em 29/12/2026]
 
 - **Problema:** abrir o Resumo dispara 5 consultas ao mesmo tempo, e somadas
   elas custavam cerca de 8 s de banco. Causas: (1) o ciclo de cada compra no
