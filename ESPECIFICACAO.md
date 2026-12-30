@@ -18,7 +18,7 @@
 > Este repositório é **público**. Este documento lista **nomes** de segredos,
 > onde ficam e para que servem — **nunca valores**. Cada pessoa tem os seus.
 >
-> Atualizado em 29/12/2026 (até 14.53). App montado antes disso: veja 0.8,
+> Atualizado em 29/12/2026 (até 14.54). App montado antes disso: veja 0.8,
 > que lista o que trazer e em que ordem.
 
 ### 0.1 Arquitetura atual
@@ -379,6 +379,10 @@ hoje:** ela recria `data_recebimento`, `ciclo`, `v_fluxo` e
 `v_saldo_acumulado`. Nesse caso, escreva uma migration nova com a mesma ideia,
 partindo das definições atuais do app da pessoa, e compare as views linha a
 linha antes e depois (14.53).
+
+**Quarto pacote: extrato por categoria no Resumo (14.54).** Só telas:
+`extratoCategoria.ts` (nova), `resumo.ts` e `style.css`. Sem migration e sem
+regra própria de ninguém; fica rápido de verdade depois do terceiro pacote.
 
 **Personalização nova a combinar com a pessoa:** qual é a poupança dela
 (conta poupança, cofrinho ou nenhuma) e o % do CDI; quais valores fixos
@@ -3514,7 +3518,7 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
   `authenticated`. Um `count(*)` engana: o Postgres nem calcula as colunas.
 - Testes: `31_resumo_rapido` (8); 500 no total.
 
-### 14.54 Resumo: extrato por categoria (29/12/2026) [no ambiente de testes]
+### 14.54 Resumo: extrato por categoria (29/12/2026) [publicado no oficial em 29/12/2026]
 
 - Tocar numa categoria em "Gastos por categoria" abre, logo abaixo dela, os
   lançamentos daquela categoria no mês aberto; tocar de novo fecha. Só consulta:
