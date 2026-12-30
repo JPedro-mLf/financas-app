@@ -18,7 +18,7 @@
 > Este repositório é **público**. Este documento lista **nomes** de segredos,
 > onde ficam e para que servem — **nunca valores**. Cada pessoa tem os seus.
 >
-> Atualizado em 29/12/2026 (até 14.52). App montado antes disso: veja 0.8,
+> Atualizado em 29/12/2026 (até 14.53). App montado antes disso: veja 0.8,
 > que lista o que trazer e em que ordem.
 
 ### 0.1 Arquitetura atual
@@ -186,12 +186,19 @@ mesmo projeto.
 Parâmetros e regras que hoje refletem o dono deste app. Confira um a um com a
 pessoa antes de rodar as migrations no projeto dela:
 
+- **Descontos em folha** — cadastre em Configuração › Descontos em folha, com o
+  mês em que cada valor começou (14.49). Nunca direto no banco.
 - **Dia do salário e rótulo do ciclo** — `data_recebimento()`
   (`20260826000003_funcoes_calendario.sql`) é fixo: penúltimo dia do mês, com
   sábado/domingo voltando para sexta, sem feriados. `ciclo()` supõe salário no
   fim do mês financiando o mês seguinte. Quem recebe no 5º dia útil ou em
   outra data precisa desta regra em `config` (é a mudança mais importante para
-  um app novo: todo o motor depende dela).
+  um app novo: todo o motor depende dela). A regra está em vários lugares, que
+  precisam mudar **juntos**: `data_recebimento`, `ciclo`, `ciclo_inicio`,
+  `ciclo_fim` e, no cartão, `fatura_vence` **e** `fatura_vence_em` (14.53). Num
+  app novo, faça isso numa migration própria, com data **depois** da última
+  daqui: `20261230000001` recria `data_recebimento` e `ciclo` com a regra deste
+  dono e desfaria uma personalização anterior.
 - **Cartão** — `config.dia_fechamento`/`dia_vencimento` (padrões 27/3 são
   deste dono) e `fatura_vence()` supõe vencimento no mês seguinte ao
   fechamento. Um só par de dias para todos os cartões.
@@ -364,6 +371,14 @@ main -- app supabase` (3953756 é o código da 14.48).
 - **Conferir depois:** líquido esperado de cada mês pago igual ao que caiu no
   banco; e, após sincronizar, bruto, IOF, IR e líquido do cofrinho iguais aos
   do app do banco (até 1 centavo).
+
+**Terceiro pacote: velocidade (14.53) [no ambiente de testes].** Só
+`20261230000001_resumo_rapido` e o teste `31_resumo_rapido`. **Não copie a
+migration num app com regra própria de salário, ciclo, cartão ou saldo de
+hoje:** ela recria `data_recebimento`, `ciclo`, `v_fluxo` e
+`v_saldo_acumulado`. Nesse caso, escreva uma migration nova com a mesma ideia,
+partindo das definições atuais do app da pessoa, e compare as views linha a
+linha antes e depois (14.53).
 
 **Personalização nova a combinar com a pessoa:** qual é a poupança dela
 (conta poupança, cofrinho ou nenhuma) e o % do CDI; quais valores fixos
@@ -3466,3 +3481,35 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
   horizonte, o percentual do CDI não muda e só entram os Guardar/Resgate
   cadastrados. Cofrinho promocional pode ter teto e condições mensais.
 - Testes: `30_fuso_horario` (4); 492 no total.
+
+### 14.53 Resumo e Poupança mais rápidos (29/12/2026) [no ambiente de testes]
+
+- **Problema:** abrir o Resumo dispara 5 consultas ao mesmo tempo, e somadas
+  elas custavam cerca de 8 s de banco. Causas: (1) o ciclo de cada compra no
+  cartão lia `config` linha por linha, passando pelo RLS; (2)
+  `v_recorrentes_ciclo` recalculava os gastos da categoria para cada mês de
+  cada valor estimado; (3) `v_saldo_acumulado` lia `v_fluxo` três vezes.
+- **Migration `20261230000001_resumo_rapido`:** as views juntam `config` uma vez
+  e usam funções puras (`fatura_vence_em`, `ciclo_caixa_em`); os gastos são
+  somados uma vez; `v_saldo_acumulado` lê o fluxo uma vez.
+  `data_recebimento` e `ciclo` têm a mesma regra, sem passar por `timestamptz`.
+- **Cuidado ao mudar regras:** `fatura_vence` e `fatura_vence_em` precisam dizer
+  o mesmo, e a âncora de `v_saldo_acumulado` repete a conta de
+  `v_ancora_saldo`. O teste 31 cobra as duas coisas.
+- **Nenhum valor mudou:** 16 views comparadas linha a linha antes e depois, com
+  os dados reais (zero diferenças), e as funções de calendário comparadas dia
+  a dia de 2000 a 2060.
+
+| Consulta (papel do app) | Antes | Depois |
+|---|---|---|
+| `v_saldo_com_poupanca` (um mês) | 3,8 s | 0,35 s |
+| `v_previsao` | 1,7 s | 0,17 s |
+| `v_saldo_real` | 1,5 s | 0,34 s |
+| `v_resumo_ciclo` (um mês) | 0,6 s | 0,13 s |
+| `v_gastos_por_categoria` (um mês) | 0,5 s | 0,12 s |
+| `v_poupanca` | 2,8 s | 0,15 s |
+| `v_poupanca_projecao` | 2,3 s | 0,28 s |
+
+- **Como medir:** `select sum(length(x::text)) from <view> x`, com o papel
+  `authenticated`. Um `count(*)` engana: o Postgres nem calcula as colunas.
+- Testes: `31_resumo_rapido` (7); 499 no total.
