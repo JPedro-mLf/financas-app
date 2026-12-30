@@ -3512,4 +3512,4 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
 
 - **Como medir:** `select sum(length(x::text)) from <view> x`, com o papel
   `authenticated`. Um `count(*)` engana: o Postgres nem calcula as colunas.
-- Testes: `31_resumo_rapido` (7); 499 no total.
+- Testes: `31_resumo_rapido` (8); 500 no total.

@@ -4,7 +4,7 @@ begin;
 set role postgres;
 create extension if not exists pgtap with schema extensions;
 set search_path = public, extensions;
-select plan(7);
+select plan(8);
 
 insert into auth.users (id, email)
 select ('00000000-0000-4000-8000-0000000000' || lpad(n::text, 2, '0'))::uuid, 'rapido' || n || '@local.test'
@@ -37,11 +37,14 @@ insert into avulsos (user_id, descricao, tipo, categoria_id, meio_pagamento, val
 select id, 'compra', 'despesa', '00000000-0000-4000-9000-000000000001', 'credito', 10, current_date - n from u, generate_series(1, 700) n;
 insert into recorrentes (user_id, descricao, tipo, categoria_id, meio_pagamento, valor_previsto, estimado, data_inicio, dia_referencia)
 select id, 'teto', 'despesa', '00000000-0000-4000-9000-000000000001', 'credito', 500, true, (current_date - 700), 10 from u;
-insert into saldos (user_id, ciclo, valor_apurado) select id, ciclo(current_date), 100 from u;
+-- Saldo apurado no 1o dia do ciclo: a fatura do ciclo (dia 2) ainda esta pendente.
+insert into saldos (user_id, ciclo, valor_apurado, data_apuracao)
+select id, ciclo(current_date), 100, ciclo_inicio(ciclo(current_date)) from u;
 select set_config('request.jwt.claims', json_build_object('sub', id, 'role', 'authenticated', 'aal', 'aal2')::text, true) from u;
 grant select on u to authenticated;
 set local role authenticated;
 
+select isnt((select pendente from v_ancora_saldo), 0::numeric, 'ha pendente no ciclo (o caso que importa)');
 select is((select saldo_acumulado from v_saldo_acumulado where ciclo = ciclo(current_date)),
   (select saldo_fim_ciclo from v_ancora_saldo), 'v_saldo_acumulado e v_ancora_saldo continuam com a mesma ancora');
 -- Antes da 14.53 passava de 1,5 s com este volume; agora ~0,2 s.
