@@ -3444,3 +3444,23 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
   do saldo" da fila de revisão (antes ficava fora dos dois totais).
 - Testes: `28_descontos_vigencia` (27) e `29_poupanca_impostos` (42); 488 no
   total.
+
+### 14.52 "Hoje" no horário de Brasília (29/12/2026) [no ambiente de testes]
+
+- **Problema:** o banco usava UTC, e das 21h à meia-noite `current_date` já era
+  o dia seguinte. O "estimado para hoje" da poupança vinha com um dia de
+  rendimento a mais; na véspera do salário, o ciclo virava 3 horas antes do
+  app: o mês atual sumia da previsão e aparecia como fechado no Resumo.
+- **Migration `20261229000005_fuso_horario`:** `alter database postgres set
+  timezone to 'America/Sao_Paulo'`. Vale para todas as views e funções.
+  Horários gravados (`timestamptz`) não mudam e os do `pg_cron` continuam em
+  UTC. Conexões já abertas trocam em até uns 30 minutos.
+- **Previsão da poupança conferida (29/12/2026):** simulação dia a dia feita
+  fora do banco (CDI de cada dia útil, feriados, IOF, IR), igual em todos os
+  meses, com até 1 centavo de arredondamento. O rendimento varia de mês para
+  mês porque os ciclos têm de 18 a 23 dias úteis, porque o IOF zera no 30º dia
+  e porque o IR cai de 22,5% para 20% depois de 180 dias.
+- **O que a previsão supõe:** o último CDI publicado vale até o fim do
+  horizonte, o percentual do CDI não muda e só entram os Guardar/Resgate
+  cadastrados. Cofrinho promocional pode ter teto e condições mensais.
+- Testes: `30_fuso_horario` (4); 492 no total.
