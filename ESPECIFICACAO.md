@@ -18,7 +18,7 @@
 > Este repositório é **público**. Este documento lista **nomes** de segredos,
 > onde ficam e para que servem — **nunca valores**. Cada pessoa tem os seus.
 >
-> Atualizado em 29/12/2026 (até 14.51). App montado antes disso: veja 0.8,
+> Atualizado em 29/12/2026 (até 14.52). App montado antes disso: veja 0.8,
 > que lista o que trazer e em que ordem.
 
 ### 0.1 Arquitetura atual
@@ -334,7 +334,7 @@ os testes novos não conflitam: são arquivos novos.
    lidos depois que ele é a poupança. Aplicação vira Guardar, e o lado da conta
    corrente vira movimentação interna.
 
-**Segundo pacote: melhorias de 29/12/2026 (14.49 a 14.51).** Vem depois do
+**Segundo pacote: melhorias de 29/12/2026 (14.49 a 14.52).** Vem depois do
 primeiro; traga na mesma ordem. Para ver só este pacote: `git diff 3953756
 main -- app supabase` (3953756 é o código da 14.48).
 
@@ -343,21 +343,23 @@ main -- app supabase` (3953756 é o código da 14.48).
 | 14.49 | **Descontos em folha** (INSS, planos, seguro) editáveis em Configuração, a partir de um mês | meses já pagos não mudam |
 | 14.50 | **Cofrinho líquido de IOF e IR**, no saldo e na previsão | acaba a diferença com o app do banco |
 | 14.51 | Linha **"Com a poupança"** no Resumo | saldo acumulado + poupança |
+| 14.52 | "Hoje" no **horário de Brasília** | das 21h à meia-noite o motor já contava o dia seguinte |
 
 - Migrations: `20261229000001_descontos_vigencia`,
   `20261229000002_poupanca_impostos`,
   `20261229000003_revisar_sem_tipo_de_operacao`,
-  `20261229000004_saldo_com_poupanca`.
+  `20261229000004_saldo_com_poupanca`,
+  `20261229000005_fuso_horario`.
 - Função: `pluggy-sync/index.ts`. Telas: `descontos.ts` (nova),
   `configuracao.ts`, `poupanca.ts`, `resumo.ts`. Testes: novos
-  `28_descontos_vigencia` e `29_poupanca_impostos`; ajustado
+  `28_descontos_vigencia`, `29_poupanca_impostos` e `30_fuso_horario`; ajustado
   `23_poupanca_e_saldo_real`.
 - **Antes de aplicar:** veja se algum desconto já foi trocado direto no banco
   depois de um reajuste. Se foi, os meses pagos estão recalculados: ache o
   valor antigo num backup e, depois das migrations, crie a versão antiga (até o
   último ciclo pago com ela) e faça a atual começar no ciclo do salário novo.
   Ciclo não é o mês do pagamento: o salário do fim de dezembro é o de janeiro.
-- **Publicação:** os mesmos passos de "Publicação" acima, com 4 migrations no
+- **Publicação:** os mesmos passos de "Publicação" acima, com 5 migrations no
   `--dry-run`. A função nova só depois das migrations (grava colunas novas).
 - **Conferir depois:** líquido esperado de cada mês pago igual ao que caiu no
   banco; e, após sincronizar, bruto, IOF, IR e líquido do cofrinho iguais aos
@@ -3445,7 +3447,7 @@ caso deste dono: um cofrinho do Nubank a % do CDI.
 - Testes: `28_descontos_vigencia` (27) e `29_poupanca_impostos` (42); 488 no
   total.
 
-### 14.52 "Hoje" no horário de Brasília (29/12/2026) [no ambiente de testes]
+### 14.52 "Hoje" no horário de Brasília (29/12/2026) [publicado no oficial em 29/12/2026]
 
 - **Problema:** o banco usava UTC, e das 21h à meia-noite `current_date` já era
   o dia seguinte. O "estimado para hoje" da poupança vinha com um dia de
